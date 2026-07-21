@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MO Viewer</title>
+<link rel="stylesheet" href="static/css/style.css" />
+</head>
+<body>
+
+<header class="app-header">
+  <h1>MO Viewer</h1>
+  <div id="dropzone" class="dropzone">
+    <span>Open or drop a Gaussian cube file (.cube / .cub)</span>
+    <input type="file" id="file-input" accept=".cube,.cub,.txt" hidden />
+  </div>
+  <div id="file-meta" class="file-meta"></div>
+</header>
+
+<div id="empty-state" class="empty-state">
+  No file loaded yet. Drop a Gaussian cube file (molecular orbital or
+  density, from ORCA's <code>orca_plot</code>, Gaussian's
+  <code>cubegen</code>, etc.) onto the field above, or click it to browse.
+</div>
+
+<main id="app-main" class="app-main">
+
+  <section class="panel viewer-panel" id="viewer-panel">
+    <div class="panel-toolbar" id="viewer-controls-row">
+      <button id="reset-view" class="btn-small">Reset view</button>
+      <button id="export-png" class="btn-small">Export PNG</button>
+      <span class="toolbar-divider"></span>
+      <span class="filter-label">Click an atom to toggle its label</span>
+    </div>
+    <div id="viewer-3d" class="viewer-3d">
+      <div id="viewer-legend" class="viewer-legend"></div>
+      <div id="iso-spinner" class="iso-spinner" hidden>
+        <div class="iso-spinner-ring"></div>
+        <span>Rebuilding isosurface…</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel sidebar-panel">
+
+    <div class="control-section">
+      <p class="control-section-title">Orbital isosurface</p>
+
+      <div class="control-row">
+        <label class="filter-label" for="iso-value">Isovalue</label>
+        <input type="range" id="iso-value" min="0" max="100" step="1" value="70" />
+        <span id="iso-value-label" class="value-label">0.020</span>
+      </div>
+
+      <div class="control-row">
+        <label class="filter-label" for="iso-opacity">Opacity</label>
+        <input type="range" id="iso-opacity" min="0.1" max="1" step="0.05" value="0.75" />
+        <span id="iso-opacity-label" class="value-label">0.75</span>
+      </div>
+
+      <div class="iso-lobe-row">
+        <label class="switch"><input type="checkbox" id="iso-show-pos" checked /><span class="switch-slider"></span></label>
+        <span class="filter-label">+</span>
+        <input type="color" id="iso-color-pos" value="#3050f8" />
+        <span class="filter-label" style="margin-left:auto;">−</span>
+        <input type="color" id="iso-color-neg" value="#ff0d0d" />
+        <label class="switch"><input type="checkbox" id="iso-show-neg" checked /><span class="switch-slider"></span></label>
+      </div>
+      <p class="hint-text">Toggle a lobe off to show only the positive or negative phase. The isovalue slider uses a log scale — read the exact value on the right.</p>
+    </div>
+
+    <div class="control-section">
+      <p class="control-section-title">Molecule</p>
+
+      <div class="control-row">
+        <label class="filter-label" for="bond-tolerance">Bond tol.</label>
+        <input type="range" id="bond-tolerance" min="0" max="30" step="1" value="8" />
+        <span id="bond-tolerance-label" class="value-label">8%</span>
+      </div>
+
+      <div class="control-row">
+        <label class="filter-label" for="bond-radius">Bond radius</label>
+        <input type="range" id="bond-radius" min="0.02" max="0.2" step="0.01" value="0.07" />
+        <span id="bond-radius-label" class="value-label">0.07 Å</span>
+      </div>
+
+      <div class="control-row">
+        <label class="switch"><input type="checkbox" id="legend-toggle" checked /><span class="switch-slider"></span></label>
+        <span class="filter-label">Show legend</span>
+        <button id="clear-labels" class="btn-small" style="margin-left:auto;">Clear labels</button>
+      </div>
+    </div>
+
+    <div class="control-section" id="elements-section">
+      <p class="control-section-title">Elements</p>
+      <div class="element-list" id="element-list">
+        <p class="no-file-hint">Load a file to adjust per-element radius and color.</p>
+      </div>
+    </div>
+
+    <div class="control-section">
+      <p class="control-section-title">Settings</p>
+      <div class="control-row">
+        <button id="save-settings" class="btn-small">Save settings…</button>
+        <button id="load-settings" class="btn-small">Load settings…</button>
+        <input type="file" id="settings-file-input" accept=".json" hidden />
+      </div>
+      <div class="control-row">
+        <button id="reset-settings" class="btn-small">Reset to default</button>
+      </div>
+      <p class="hint-text">Saves/loads the isosurface, molecule, and element controls above as a JSON file.</p>
+    </div>
+
+  </section>
+
+</main>
+
+<script src="static/vendor/3dmol.min.js"></script>
+<script src="static/js/chem.js"></script>
+<script src="static/js/cube-import.js"></script>
+<script src="static/js/viewer.js"></script>
+<script src="static/js/ui.js"></script>
+<script src="static/js/app.js"></script>
+</body>
+</html>
