@@ -43,6 +43,14 @@ window.MOVIEWER_VIEWER = (() => {
   let labelHandles = [];
   let isoShapes = [];
 
+  // Snapshot of whatever renderMolecule() last drew as the legend, kept
+  // around purely so exportPNG() can redraw the same legend onto the
+  // exported canvas — the on-screen legend is an HTML overlay div, not
+  // part of the WebGL canvas, so pngURI() never captures it on its own.
+  let lastShowLegend = false;
+  let lastLegendElements = [];
+  let lastLegendColorOverrides = new Map();
+
   function init(containerId) {
     containerEl = document.getElementById(containerId);
     const css = getComputedStyle(document.documentElement);
@@ -141,6 +149,8 @@ window.MOVIEWER_VIEWER = (() => {
             targetH = Math.round(targetH * shrink);
           }
 
+          const effScale = targetW / rect.width;
+
           containerEl.style.width = `${targetW}px`;
           containerEl.style.height = `${targetH}px`;
           viewer.resize();
@@ -155,11 +165,102 @@ window.MOVIEWER_VIEWER = (() => {
           viewer.resize();
           viewer.render();
 
-          cropToContent(rawDataUrl).then((cropped) => {
-            resolve(setPngDpi(cropped, dpi));
-          });
+          cropToContent(rawDataUrl)
+            .then((cropped) => composeExportImage(cropped, effScale))
+            .then((composed) => resolve(setPngDpi(composed, dpi)));
         });
       });
+    });
+  }
+
+  // Draws the same element-color legend shown on screen onto the
+  // exported canvas, anchored to that canvas's own bottom-left corner
+  // (called AFTER cropToContent, deliberately — drawing it onto the full
+  // pre-crop render instead left a big blank gap between the legend, sat
+  // at that canvas's corner, and the molecule wherever it happened to be
+  // zoomed to). The on-screen legend is a plain HTML/CSS overlay (see
+  // #viewer-legend), not part of the WebGL canvas, so pngURI() never
+  // picks it up on its own — this redraws it with the Canvas 2D API
+  // instead, scaled to match the export resolution.
+  function composeExportImage(dataUrl, scale) {
+    if (!lastShowLegend || !lastLegendElements.length) {
+      return Promise.resolve(dataUrl);
+    }
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        drawLegendOnCanvas(ctx, lastLegendElements, lastLegendColorOverrides, canvas.width, canvas.height, scale);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawLegendOnCanvas(ctx, elements, colorOverrides, canvasW, canvasH, scale) {
+    const sorted = sortLegendElements(elements);
+    if (!sorted.length) return;
+
+    const swatchD = 12 * scale;
+    const fontSize = 14 * scale;
+    const textGap = 7 * scale;
+    const rowHeight = 20 * scale;
+    const padV = 9 * scale;
+    const padH = 13 * scale;
+    const marginLeft = 10 * scale;
+    const marginBottom = 10 * scale;
+    const radius = 8 * scale;
+
+    ctx.font = `${fontSize}px sans-serif`;
+    ctx.textBaseline = "middle";
+
+    let maxTextWidth = 0;
+    for (const symbol of sorted) {
+      maxTextWidth = Math.max(maxTextWidth, ctx.measureText(symbol).width);
+    }
+
+    const panelWidth = padH * 2 + swatchD + textGap + maxTextWidth;
+    const panelHeight = padV * 2 + sorted.length * rowHeight;
+    const panelX = marginLeft;
+    const panelY = canvasH - marginBottom - panelHeight;
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.strokeStyle = "#c0c0c0";
+    ctx.lineWidth = Math.max(1, scale);
+    roundRectPath(ctx, panelX, panelY, panelWidth, panelHeight, radius);
+    ctx.fill();
+    ctx.stroke();
+
+    sorted.forEach((symbol, i) => {
+      const color = colorOverrides.has(symbol) ? colorOverrides.get(symbol) : Elements.getColor(symbol);
+      const rowCenterY = panelY + padV + i * rowHeight + rowHeight / 2;
+      const swatchCx = panelX + padH + swatchD / 2;
+
+      ctx.beginPath();
+      ctx.arc(swatchCx, rowCenterY, swatchD / 2, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = "#666666";
+      ctx.lineWidth = Math.max(1, scale * 0.75);
+      ctx.stroke();
+
+      ctx.fillStyle = "#1a1a1a";
+      ctx.fillText(symbol, panelX + padH + swatchD + textGap, rowCenterY);
     });
   }
 
@@ -398,6 +499,10 @@ window.MOVIEWER_VIEWER = (() => {
     } else {
       clearLegend();
     }
+
+    lastShowLegend = showLegend;
+    lastLegendElements = elements;
+    lastLegendColorOverrides = colorOverrides;
   }
 
   /*
@@ -427,16 +532,20 @@ window.MOVIEWER_VIEWER = (() => {
     viewer.render();
   }
 
-  function renderLegend(elements, colorOverrides) {
-    const el = document.getElementById("viewer-legend");
-    if (!el) return;
+  function sortLegendElements(elements) {
     const priority = { H: 0, C: 1 };
-    const sorted = [...elements].sort((a, b) => {
+    return [...elements].sort((a, b) => {
       const pa = priority[a] ?? 2;
       const pb = priority[b] ?? 2;
       if (pa !== pb) return pa - pb;
       return a.localeCompare(b);
     });
+  }
+
+  function renderLegend(elements, colorOverrides) {
+    const el = document.getElementById("viewer-legend");
+    if (!el) return;
+    const sorted = sortLegendElements(elements);
     el.innerHTML = sorted
       .map((symbol) => {
         const color = colorOverrides.has(symbol) ? colorOverrides.get(symbol) : Elements.getColor(symbol);
