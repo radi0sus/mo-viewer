@@ -102,6 +102,22 @@ window.MOVIEWER_VIEWER = (() => {
     }
   }
 
+  // Returns the set of atom indices for H atoms bonded to at least one
+  // non-C heavy atom (N, O, a metal, etc.) — used by the "keep H on
+  // heteroatoms" option so those H's can stay visible even while
+  // C-bound H's are hidden.
+  function computeHeteroBondedH(allAtoms, allBonds) {
+    const heteroH = new Set();
+    for (const bond of allBonds) {
+      const a = allAtoms[bond.i];
+      const b = allAtoms[bond.j];
+      if (!a || !b) continue;
+      if (a.element === "H" && b.element !== "H" && b.element !== "C") heteroH.add(a.index);
+      if (b.element === "H" && a.element !== "H" && a.element !== "C") heteroH.add(b.index);
+    }
+    return heteroH;
+  }
+
   function resize() {
     if (!viewer) return;
     if (typeof viewer.resize === "function") viewer.resize();
@@ -402,6 +418,10 @@ window.MOVIEWER_VIEWER = (() => {
       bondRadius: number (Å, cylinder radius)
       labelledAtoms: Set<atomIndex>
       showLegend: boolean
+      keepHeteroH: boolean  (when H is in hiddenElements, still show H
+                             atoms bonded to a non-C heavy atom, e.g.
+                             N–H/O–H/metal–H — those usually matter
+                             chemically even when C–H is just clutter)
   */
   function renderMolecule(moleculeStyle = {}) {
     if (!viewer || atoms.length === 0) return;
@@ -412,7 +432,8 @@ window.MOVIEWER_VIEWER = (() => {
       hiddenElements = new Set(),
       bondRadius = 0.07,
       labelledAtoms = new Set(),
-      showLegend = true
+      showLegend = true,
+      keepHeteroH = false
     } = moleculeStyle;
 
     if (model) viewer.removeModel(model);
@@ -421,7 +442,17 @@ window.MOVIEWER_VIEWER = (() => {
     bondShapes = [];
     labelHandles = [];
 
-    const visibleAtoms = atoms.filter((a) => !hiddenElements.has(a.element));
+    // H atoms bonded only to a non-C heavy atom (N, O, a metal, etc.) —
+    // only computed when needed, and only meaningful for H's own
+    // hidden/shown state, so this has no effect on any other element.
+    const heteroHIndices = keepHeteroH ? computeHeteroBondedH(atoms, bonds) : null;
+
+    function isAtomVisible(a) {
+      if (!hiddenElements.has(a.element)) return true;
+      return a.element === "H" && keepHeteroH && heteroHIndices.has(a.index);
+    }
+
+    const visibleAtoms = atoms.filter(isAtomVisible);
 
     const xyzLines = [visibleAtoms.length.toString(), "mo-viewer"];
     for (const a of visibleAtoms) {
@@ -453,7 +484,7 @@ window.MOVIEWER_VIEWER = (() => {
       const a = atoms[bond.i];
       const b = atoms[bond.j];
       if (!a || !b) continue;
-      if (hiddenElements.has(a.element) || hiddenElements.has(b.element)) continue;
+      if (!isAtomVisible(a) || !isAtomVisible(b)) continue;
 
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
       const colorA = colorOverrides.has(a.element) ? colorOverrides.get(a.element) : Elements.getColor(a.element);
@@ -468,7 +499,7 @@ window.MOVIEWER_VIEWER = (() => {
     // are skipped too.
     for (const idx of labelledAtoms) {
       const a = atoms[idx];
-      if (!a || hiddenElements.has(a.element)) continue;
+      if (!a || !isAtomVisible(a)) continue;
       labelHandles.push(viewer.addLabel(`${a.element}${a.index + 1}`, {
         position: { x: a.x, y: a.y, z: a.z },
         backgroundColor: "black",

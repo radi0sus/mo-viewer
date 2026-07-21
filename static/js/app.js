@@ -33,6 +33,7 @@
     bondTolerancePct: 8,
     bondRadius: 0.07,
     showLegend: true,
+    keepHeteroH: false,
     elements: { radius: {}, color: {}, hidden: [] }
   };
 
@@ -47,6 +48,7 @@
     bondRadius: DEFAULT_SETTINGS.bondRadius,
     labelledAtoms: new Set(),
     showLegend: DEFAULT_SETTINGS.showLegend,
+    keepHeteroH: DEFAULT_SETTINGS.keepHeteroH,
     iso: { ...DEFAULT_SETTINGS.iso }
   };
 
@@ -76,6 +78,7 @@
     clearLabelsBtn: document.getElementById("clear-labels"),
 
     elementList: document.getElementById("element-list"),
+    keepHeteroH: document.getElementById("keep-hetero-h"),
     isoSpinner: document.getElementById("iso-spinner"),
 
     saveSettingsBtn: document.getElementById("save-settings"),
@@ -181,6 +184,11 @@
       renderMolecule3D();
     });
 
+    el.keepHeteroH.addEventListener("change", () => {
+      state.keepHeteroH = el.keepHeteroH.checked;
+      renderMolecule3D();
+    });
+
     el.clearLabelsBtn.addEventListener("click", () => {
       state.labelledAtoms.clear();
       renderMolecule3D();
@@ -231,10 +239,7 @@
         el.emptyState.style.display = "none";
         el.appMain.style.display = "grid";
 
-        const multiNote = data.isMultiOrbital
-          ? " — note: this file lists multiple orbitals; only a single-value volumetric read is supported, so the surface shown may not match the intended orbital"
-          : "";
-        el.fileMeta.textContent = `${file.name} — ${data.atoms.length} atoms${multiNote}`;
+        el.fileMeta.textContent = `${file.name} — ${data.atoms.length} atoms`;
 
         if (!viewerInitialized) {
           Viewer.init("viewer-3d");
@@ -295,7 +300,8 @@
       hiddenElements: state.hiddenElements,
       bondRadius: state.bondRadius,
       labelledAtoms: state.labelledAtoms,
-      showLegend: state.showLegend
+      showLegend: state.showLegend,
+      keepHeteroH: state.keepHeteroH
     });
   }
 
@@ -378,6 +384,7 @@
       bondTolerancePct: state.bondTolerancePct,
       bondRadius: state.bondRadius,
       showLegend: state.showLegend,
+      keepHeteroH: state.keepHeteroH,
       elements: {
         radius: Object.fromEntries(state.radiusOverrides),
         color: Object.fromEntries(state.colorOverrides),
@@ -404,6 +411,8 @@
       ? settings.bondRadius : DEFAULT_SETTINGS.bondRadius;
     state.showLegend = typeof settings.showLegend === "boolean"
       ? settings.showLegend : DEFAULT_SETTINGS.showLegend;
+    state.keepHeteroH = typeof settings.keepHeteroH === "boolean"
+      ? settings.keepHeteroH : DEFAULT_SETTINGS.keepHeteroH;
 
     state.radiusOverrides = new Map();
     state.colorOverrides = new Map();
@@ -450,6 +459,7 @@
     el.bondRadius.value = state.bondRadius;
     el.bondRadiusLabel.textContent = `${state.bondRadius.toFixed(2)} Å`;
     el.legendToggle.checked = state.showLegend;
+    el.keepHeteroH.checked = state.keepHeteroH;
   }
 
   function saveSettingsToFile() {
