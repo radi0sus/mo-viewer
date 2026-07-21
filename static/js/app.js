@@ -23,10 +23,10 @@
   const DEFAULT_SETTINGS = {
     version: 1,
     iso: {
-      isovalue: UI.isoSliderToValue(70),
+      isovalue: UI.isoSliderToValue(63),
       posColor: "#3050f8",
       negColor: "#ff0d0d",
-      opacity: 0.75,
+      opacity: 0.90,
       showPos: true,
       showNeg: true
     },
