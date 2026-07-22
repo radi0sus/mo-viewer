@@ -34,7 +34,7 @@ window.MOVIEWER_ELEMENTS = (() => {
   };
 
   const elementColors = {
-    H: "#ffffff", C: "#404040", N: "#3050f8", O: "#ff0d0d", F: "#90e050",
+    H: "#ffffff", C: "#c0c0c0", N: "#0000ff", O: "#00ff00", F: "#90e050",
     Cl: "#1ff01f", Br: "#a62929", I: "#940094", S: "#ffff30", P: "#ff8000",
     Fe: "#e06633", Cu: "#c88033", Zn: "#7d80b0", Co: "#f090a0", Ni: "#50d050",
     Mn: "#9c7ac7", Cr: "#8a99c7", Ti: "#bfc2c7", Ca: "#3dff00", Na: "#ab5cf2",
@@ -61,6 +61,20 @@ window.MOVIEWER_ELEMENTS = (() => {
 
   function getCovRadius(element) {
     return covRadii[element] || 1.5;
+  }
+
+  // Single source of truth for the default sphere radius shown both in
+  // the initial render (viewer.js, when no per-element override exists
+  // yet) and as the slider's starting value (app.js/ui.js). These used
+  // to be two separate formulas (0.35x uncapped vs. 0.4x clamped) that
+  // drifted apart — e.g. for H the render used ~0.112 Å while the
+  // slider showed 0.20 Å — so toggling an element (which writes the
+  // slider's currently-displayed value back into the override map)
+  // visibly changed its size. Keep this as the only place the scaling
+  // factor/clamp range is defined.
+  function getDefaultSphereRadius(element) {
+    const scaled = getCovRadius(element) * 0.4;
+    return Math.min(Math.max(scaled, 0.2), 0.9);
   }
 
   function getColor(element) {
@@ -96,5 +110,5 @@ window.MOVIEWER_ELEMENTS = (() => {
     return bonds;
   }
 
-  return { getCovRadius, getColor, findBonds, distance };
+  return { getCovRadius, getDefaultSphereRadius, getColor, findBonds, distance };
 })();

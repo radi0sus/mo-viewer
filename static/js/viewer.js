@@ -473,7 +473,7 @@ window.MOVIEWER_VIEWER = (() => {
 
     const elements = [...new Set(visibleAtoms.map((a) => a.element))];
     for (const el of elements) {
-      const radius = radiusOverrides.has(el) ? radiusOverrides.get(el) : Elements.getCovRadius(el) * 0.35;
+      const radius = radiusOverrides.has(el) ? radiusOverrides.get(el) : Elements.getDefaultSphereRadius(el);
       const color = colorOverrides.has(el) ? colorOverrides.get(el) : Elements.getColor(el);
       model.setStyle({ elem: el }, { sphere: { radius, color } });
     }

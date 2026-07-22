@@ -14,7 +14,9 @@
     // Sphere radius scaled off the covalent radius rather than one
     // fixed size for every element, so heavier atoms read visibly
     // larger by default (H small, transition metals bigger).
-    return clamp(Elements.getCovRadius(el) * 0.4, 0.2, 0.9);
+    // Delegates to Elements.getDefaultSphereRadius so this always
+    // matches what viewer.js draws when no override is set yet.
+    return Elements.getDefaultSphereRadius(el);
   }
 
   // Snapshot of every control on the sidebar in its initial state, used
