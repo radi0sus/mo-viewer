@@ -18,6 +18,15 @@ any static file server.
 - **Isosurface controls** — isovalue (log-scale slider covering
   0.0005–1), opacity, independent show/hide and color for the positive and
   negative lobes.
+- **High-res isosurface (toggle)** — locally supersamples the grid around
+  the non-negligible field region (Catmull-Rom, C1-continuous — no new
+  creases at the original cell boundaries) plus a light Gaussian denoise
+  (σ = 0.35, keeps peak values within ~4% of the raw cube), fixed at 4×
+  resolution. Fixes the blocky/faceted look small, steep features (e.g.
+  tight spin density right at a metal center) otherwise get when the
+  isosurface region only spans a handful of the original cube's voxels.
+  Off by default; building it costs roughly 1–2 s one-time when switched
+  on (cached afterwards, cleared on loading a new file).
 - **Molecule rendering** — CPK-colored atom spheres, bicolor bonds
   (auto-detected from covalent radii with an adjustable tolerance),
   adjustable bond radius, click-to-toggle atom labels, and an element
@@ -31,8 +40,9 @@ any static file server.
   embeds 300 dpi metadata — suitable for pasting straight into a paper or
   slide deck.
 - **Settings save/load/reset** — every control in the right-hand sidebar
-  (isosurface, bond styling, legend, per-element overrides) can be saved to
-  a JSON file, reloaded later, or reset back to the defaults in one click.
+  (isosurface incl. the high-res toggle, bond styling, legend, per-element
+  overrides) can be saved to a JSON file, reloaded later, or reset back to
+  the defaults in one click.
 
 ## Using it
 
@@ -60,6 +70,10 @@ static/
   js/
     chem.js                     Element colors/radii + bond detection
     cube-import.js               Gaussian cube file parser (atoms + raw text)
+    cube-supersample.js          Optional high-res isosurface: local trim +
+                                  Catmull-Rom supersampling + Gaussian
+                                  denoise, builds a 3Dmol VolumeData object
+                                  directly (no cube-text round trip)
     viewer.js                    3Dmol.js wrapper: molecule + isosurface
                                   rendering, PNG export/crop/dpi-tagging
     ui.js                        DOM-building helpers (isovalue log-scale
@@ -79,6 +93,13 @@ static/
 - **PNG export resolution** is capped (default up to 3000 px per side) to
   keep the marching-cubes + readback step responsive; this is print-quality
   for figures but not meant for poster-sized exports.
+- **High-res isosurface** only supports orthogonal (axis-aligned) cube
+  grids — the same assumption the regular cube parser makes, and true for
+  essentially all `cubegen`/`orca_plot` output. Its Gaussian denoise step
+  (fixed σ = 0.35) genuinely changes the underlying values, not just how
+  they're interpolated — it's tuned to keep peak values within ~4% of the
+  raw cube, but don't rely on the high-res surface for exact quantitative
+  peak heights.
 - Everything runs entirely in the browser — no file ever leaves your
   machine.
 

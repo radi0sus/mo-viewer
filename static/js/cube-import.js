@@ -143,5 +143,58 @@ window.MOVIEWER_CUBE = (() => {
       .map(Number);
   }
 
-  return { parse, CubeParseError, elementSymbol };
+  /*
+    Parses the full NX*NY*NZ voxel-value block into a flat Float64Array,
+    plus the raw grid header (origin/voxel vectors in Bohr, atom lines
+    as raw text). Deliberately NOT called by the default load path (see
+    the module doc above) — this is the "hand-rolled parser" that
+    comment says we normally avoid, since walking every voxel value has
+    a real cost (a few hundred ms on a 120^3 grid). It exists only for
+    the optional high-resolution isosurface feature (cube-supersample.js),
+    which is switched on explicitly by the user and needs the raw
+    numbers to interpolate between them — something 3Dmol's own cube
+    parser never exposes back to us.
+  */
+  function parseGridValues(text) {
+    const lines = text.split(/\r\n|\r|\n/);
+    const headerLine = splitNumbers(lines[2]);
+    const rawNatoms = headerLine[0];
+    const origin = headerLine.slice(1, 4);
+    const isMultiOrbital = rawNatoms < 0;
+    const natoms = Math.abs(Math.round(rawNatoms));
+
+    const counts = [];
+    const vectors = [];
+    for (let i = 0; i < 3; i++) {
+      const parts = splitNumbers(lines[3 + i]);
+      counts.push(Math.round(parts[0]));
+      vectors.push(parts.slice(1, 4));
+    }
+
+    let dataStart = 6 + natoms;
+    if (isMultiOrbital) dataStart += 1; // MO-index line, see module doc
+
+    const atomLines = lines.slice(6, 6 + natoms);
+
+    const [nx, ny, nz] = counts;
+    const total = nx * ny * nz;
+    const values = new Float64Array(total);
+    let vi = 0;
+    for (let li = dataStart; li < lines.length && vi < total; li++) {
+      const line = lines[li];
+      if (!line) continue;
+      const parts = line.trim().split(/\s+/);
+      for (let k = 0; k < parts.length && vi < total; k++) {
+        if (parts[k].length === 0) continue;
+        values[vi++] = parseFloat(parts[k]);
+      }
+    }
+    if (vi !== total) {
+      throw new CubeParseError(`Expected ${total} volumetric values, found ${vi}.`);
+    }
+
+    return { origin, counts, vectors, atomLines, values, isMultiOrbital };
+  }
+
+  return { parse, CubeParseError, elementSymbol, parseGridValues, BOHR_TO_ANGSTROM };
 })();

@@ -542,21 +542,39 @@ window.MOVIEWER_VIEWER = (() => {
       posColor / negColor: hex strings
       opacity: number 0..1
       showPos / showNeg: boolean
+
+    hiResVolume (optional):
+      A pre-built, 3Dmol-VolumeData-shaped object from
+      cube-supersample.js's buildHighResVolumeData(). When present, this
+      is used INSTEAD of cubeRawText via viewer.addIsosurface() directly
+      — skipping addVolumetricData()'s cube-text parsing entirely, since
+      the data is already numeric. When absent/null, behaves exactly as
+      before (parses cubeRawText as "cube" on every call).
   */
-  function renderIso(isoStyle) {
+  function renderIso(isoStyle, hiResVolume) {
     if (!viewer) return;
 
     for (const s of isoShapes) viewer.removeShape(s);
     isoShapes = [];
 
-    if (isoStyle && cubeRawText) {
+    const volume = hiResVolume || null;
+
+    if (isoStyle && (volume || cubeRawText)) {
       const { isovalue, posColor, negColor, opacity, showPos, showNeg } = isoStyle;
       const iso = Math.abs(isovalue);
       if (showPos) {
-        isoShapes.push(viewer.addVolumetricData(cubeRawText, "cube", { isoval: iso, color: posColor, opacity, smoothness: 2 }));
+        isoShapes.push(
+          volume
+            ? viewer.addIsosurface(volume, { isoval: iso, color: posColor, opacity, smoothness: 2 })
+            : viewer.addVolumetricData(cubeRawText, "cube", { isoval: iso, color: posColor, opacity, smoothness: 2 })
+        );
       }
       if (showNeg) {
-        isoShapes.push(viewer.addVolumetricData(cubeRawText, "cube", { isoval: -iso, color: negColor, opacity, smoothness: 2 }));
+        isoShapes.push(
+          volume
+            ? viewer.addIsosurface(volume, { isoval: -iso, color: negColor, opacity, smoothness: 2 })
+            : viewer.addVolumetricData(cubeRawText, "cube", { isoval: -iso, color: negColor, opacity, smoothness: 2 })
+        );
       }
     }
 

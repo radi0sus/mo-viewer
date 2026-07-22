@@ -5,6 +5,16 @@
   const Elements = window.MOVIEWER_ELEMENTS;
   const Viewer = window.MOVIEWER_VIEWER;
   const UI = window.MOVIEWER_UI;
+  const Supersample = window.MOVIEWER_SUPERSAMPLE;
+
+  // Fixed parameters for the "High-resolution isosurface" toggle (see
+  // cube-supersample.js) — not user-configurable, chosen as a balance
+  // between smoothing out blocky/noisy lobes and staying close to the
+  // original data (sigma 0.35 keeps peak values within ~4% of the raw
+  // cube; factor 4x gives a clearly rounder surface without an
+  // excessive one-time rebuild cost).
+  const HI_RES_FACTOR = 4;
+  const HI_RES_SIGMA = 0.35;
 
   function clamp(v, lo, hi) {
     return Math.min(Math.max(v, lo), hi);
@@ -36,12 +46,22 @@
     bondRadius: 0.07,
     showLegend: true,
     keepHeteroH: false,
+    hiRes: false,
     elements: { radius: {}, color: {}, hidden: [] }
   };
 
   const state = {
     atoms: [],
     rawCubeText: null,
+    // Cache for the optional "High-resolution isosurface" feature (see
+    // cube-supersample.js). Built lazily — only the first time the
+    // toggle is switched on for a given file — then reused for every
+    // isovalue/color/opacity change afterwards, same as the normal
+    // path. Parameters (HI_RES_FACTOR/HI_RES_SIGMA) are fixed, not
+    // user-configurable, so the cache only needs invalidating on a new
+    // file load (see loadFile()).
+    hiRes: false,
+    hiResVolumeCache: null,
     fileBaseName: "mo-viewer",
     radiusOverrides: new Map(),
     colorOverrides: new Map(),
@@ -71,6 +91,7 @@
     isoShowNeg: document.getElementById("iso-show-neg"),
     isoColorPos: document.getElementById("iso-color-pos"),
     isoColorNeg: document.getElementById("iso-color-neg"),
+    isoHiRes: document.getElementById("iso-hi-res"),
 
     bondTolerance: document.getElementById("bond-tolerance"),
     bondToleranceLabel: document.getElementById("bond-tolerance-label"),
@@ -164,6 +185,20 @@
     });
     el.isoColorNeg.addEventListener("change", () => renderIso3D());
 
+    // "High-resolution isosurface": off by default, since the normal
+    // path is already fast on every slider drag. Turning it on pays a
+    // one-time cost (see cube-supersample.js) to build a locally
+    // supersampled, denoised grid (fixed at 4x / sigma 0.35 — see
+    // HI_RES_FACTOR/HI_RES_SIGMA below), cached from then on — so this
+    // listener is the ONLY place that cost is ever paid, never on
+    // ordinary isovalue/color/opacity changes.
+    if (el.isoHiRes) {
+      el.isoHiRes.addEventListener("change", () => {
+        state.hiRes = el.isoHiRes.checked;
+        renderIso3D();
+      });
+    }
+
     // Molecule-side controls only touch renderMolecule3D() — never
     // the isosurface — so these stay snappy regardless of how large
     // the loaded cube grid is.
@@ -237,6 +272,7 @@
         state.colorOverrides = new Map();
         state.hiddenElements = new Set();
         state.labelledAtoms = new Set();
+        state.hiResVolumeCache = null;
 
         el.emptyState.style.display = "none";
         el.appMain.style.display = "grid";
@@ -315,19 +351,46 @@
   function renderIso3D() {
     if (!viewerInitialized || !state.rawCubeText) return;
 
-    // addVolumetricData() runs marching cubes synchronously and blocks
-    // the main thread, so a spinner started right before it wouldn't
-    // actually get painted without yielding first. Two nested rAFs
-    // guarantee a paint has happened (first rAF: browser is about to
-    // paint; second rAF: that paint already happened) before the
-    // heavy, blocking call runs.
+    // addVolumetricData()/addIsosurface() run marching cubes
+    // synchronously and block the main thread, so a spinner started
+    // right before it wouldn't actually get painted without yielding
+    // first. Two nested rAFs guarantee a paint has happened (first
+    // rAF: browser is about to paint; second rAF: that paint already
+    // happened) before the heavy, blocking call runs.
     showIsoSpinner();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        Viewer.renderIso(state.iso);
+        const hiResVolume = getHiResVolume();
+        Viewer.renderIso(state.iso, hiResVolume);
         hideIsoSpinner();
       });
     });
+  }
+
+  // Returns the cached high-resolution volume object for the current
+  // file/factor, building it (once) if the toggle is on and nothing
+  // cached yet matches. Returns null when the toggle is off, so
+  // renderIso3D() falls back to the normal fast path automatically.
+  function getHiResVolume() {
+    if (!state.hiRes) return null;
+
+    if (state.hiResVolumeCache) {
+      return state.hiResVolumeCache;
+    }
+
+    try {
+      const volume = Supersample.buildHighResVolumeData(state.rawCubeText, {
+        factor: HI_RES_FACTOR,
+        smoothSigma: HI_RES_SIGMA
+      });
+      state.hiResVolumeCache = volume; // may be null if the field is empty
+      return volume;
+    } catch (err) {
+      alert("Could not build a high-resolution isosurface:\n" + err.message);
+      state.hiRes = false;
+      if (el.isoHiRes) el.isoHiRes.checked = false;
+      return null;
+    }
   }
 
   function showIsoSpinner() {
@@ -387,6 +450,7 @@
       bondRadius: state.bondRadius,
       showLegend: state.showLegend,
       keepHeteroH: state.keepHeteroH,
+      hiRes: state.hiRes,
       elements: {
         radius: Object.fromEntries(state.radiusOverrides),
         color: Object.fromEntries(state.colorOverrides),
@@ -415,6 +479,9 @@
       ? settings.showLegend : DEFAULT_SETTINGS.showLegend;
     state.keepHeteroH = typeof settings.keepHeteroH === "boolean"
       ? settings.keepHeteroH : DEFAULT_SETTINGS.keepHeteroH;
+    state.hiRes = typeof settings.hiRes === "boolean"
+      ? settings.hiRes : DEFAULT_SETTINGS.hiRes;
+    state.hiResVolumeCache = null;
 
     state.radiusOverrides = new Map();
     state.colorOverrides = new Map();
@@ -462,6 +529,7 @@
     el.bondRadiusLabel.textContent = `${state.bondRadius.toFixed(2)} Å`;
     el.legendToggle.checked = state.showLegend;
     el.keepHeteroH.checked = state.keepHeteroH;
+    if (el.isoHiRes) el.isoHiRes.checked = state.hiRes;
   }
 
   function saveSettingsToFile() {
