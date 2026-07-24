@@ -34,6 +34,7 @@
     </div>
     <div id="viewer-3d" class="viewer-3d">
       <div id="viewer-legend" class="viewer-legend"></div>
+      <canvas id="axes-gizmo" class="axes-gizmo" width="108" height="108"></canvas>
       <div id="iso-spinner" class="iso-spinner" hidden>
         <div class="iso-spinner-ring"></div>
         <span>Rebuilding isosurface…</span>
@@ -94,6 +95,16 @@
         <span class="filter-label">Show legend</span>
         <button id="clear-labels" class="btn-small" style="margin-left:auto;">Clear labels</button>
       </div>
+    </div>
+
+    <div class="control-section">
+      <p class="control-section-title">View</p>
+
+      <div class="control-row">
+        <label class="switch"><input type="checkbox" id="axes-toggle" /><span class="switch-slider"></span></label>
+        <span class="filter-label">Show axes</span>
+      </div>
+      <p class="hint-text">Overlays a small X/Y/Z axis indicator (red/green/blue) that rotates with the molecule, matching the x/y/z axes of the loaded cube file.</p>
     </div>
 
     <div class="control-section" id="elements-section">

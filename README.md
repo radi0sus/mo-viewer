@@ -31,18 +31,23 @@ any static file server.
   (auto-detected from covalent radii with an adjustable tolerance),
   adjustable bond radius, click-to-toggle atom labels, and an element
   legend.
+- **Show axes (toggle)** — overlays a small X/Y/Z axis indicator
+  (red/green/blue) in the corner of the 3D view, tracking the cube file's
+  real molecule-frame axes as you rotate — handy for checking a feature's
+  orientation directly against the raw x/y/z values in the cube header.
 - **Per-element overrides** — radius, color, and visibility can be
   customized per element once a file is loaded.
 - **Dark mode aware** — the 3D background and a few low-contrast element
   colors adapt to the OS color-scheme preference.
 - **PNG export** — renders the current view at higher resolution on a
-  white background, auto-crops tightly around the molecule/isosurface, and
-  embeds 300 dpi metadata — suitable for pasting straight into a paper or
-  slide deck.
+  white background, auto-crops tightly around the molecule/isosurface,
+  redraws the legend and (if enabled) the axes indicator onto the export
+  canvas, and embeds 300 dpi metadata — suitable for pasting straight
+  into a paper or slide deck.
 - **Settings save/load/reset** — every control in the right-hand sidebar
-  (isosurface incl. the high-res toggle, bond styling, legend, per-element
-  overrides) can be saved to a JSON file, reloaded later, or reset back to
-  the defaults in one click.
+  (isosurface incl. the high-res toggle, bond styling, legend, axes
+  indicator, per-element overrides) can be saved to a JSON file, reloaded
+  later, or reset back to the defaults in one click.
 
 ## Using it
 

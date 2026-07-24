@@ -47,6 +47,7 @@
     showLegend: true,
     keepHeteroH: false,
     hiRes: false,
+    showAxes: false,
     elements: { radius: {}, color: {}, hidden: [] }
   };
 
@@ -71,6 +72,7 @@
     labelledAtoms: new Set(),
     showLegend: DEFAULT_SETTINGS.showLegend,
     keepHeteroH: DEFAULT_SETTINGS.keepHeteroH,
+    showAxes: DEFAULT_SETTINGS.showAxes,
     iso: { ...DEFAULT_SETTINGS.iso }
   };
 
@@ -99,6 +101,7 @@
     bondRadiusLabel: document.getElementById("bond-radius-label"),
     legendToggle: document.getElementById("legend-toggle"),
     clearLabelsBtn: document.getElementById("clear-labels"),
+    axesToggle: document.getElementById("axes-toggle"),
 
     elementList: document.getElementById("element-list"),
     keepHeteroH: document.getElementById("keep-hetero-h"),
@@ -221,6 +224,11 @@
       renderMolecule3D();
     });
 
+    el.axesToggle.addEventListener("change", () => {
+      state.showAxes = el.axesToggle.checked;
+      Viewer.setAxesEnabled(state.showAxes);
+    });
+
     el.keepHeteroH.addEventListener("change", () => {
       state.keepHeteroH = el.keepHeteroH.checked;
       renderMolecule3D();
@@ -277,7 +285,7 @@
         el.emptyState.style.display = "none";
         el.appMain.style.display = "grid";
 
-        el.fileMeta.textContent = `${file.name} — ${data.atoms.length} atoms`;
+        el.fileMeta.textContent = `${file.name} \u00b7 ${data.atoms.length} atoms`;
 
         if (!viewerInitialized) {
           Viewer.init("viewer-3d");
@@ -451,6 +459,7 @@
       showLegend: state.showLegend,
       keepHeteroH: state.keepHeteroH,
       hiRes: state.hiRes,
+      showAxes: state.showAxes,
       elements: {
         radius: Object.fromEntries(state.radiusOverrides),
         color: Object.fromEntries(state.colorOverrides),
@@ -482,6 +491,9 @@
     state.hiRes = typeof settings.hiRes === "boolean"
       ? settings.hiRes : DEFAULT_SETTINGS.hiRes;
     state.hiResVolumeCache = null;
+    state.showAxes = typeof settings.showAxes === "boolean"
+      ? settings.showAxes : DEFAULT_SETTINGS.showAxes;
+    Viewer.setAxesEnabled(state.showAxes);
 
     state.radiusOverrides = new Map();
     state.colorOverrides = new Map();
@@ -529,6 +541,7 @@
     el.bondRadiusLabel.textContent = `${state.bondRadius.toFixed(2)} Å`;
     el.legendToggle.checked = state.showLegend;
     el.keepHeteroH.checked = state.keepHeteroH;
+    el.axesToggle.checked = state.showAxes;
     if (el.isoHiRes) el.isoHiRes.checked = state.hiRes;
   }
 

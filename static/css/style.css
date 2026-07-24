@@ -333,6 +333,22 @@ button {
   flex-shrink: 0;
 }
 
+/* Small rotating X/Y/Z axis indicator, overlaid opposite the legend so
+   the two never collide. pointer-events: none so it never intercepts
+   clicks meant for the 3Dmol canvas underneath. */
+.axes-gizmo {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  pointer-events: none;
+  display: none;
+}
+
+.axes-gizmo.visible {
+  display: block;
+}
+
 
 /* ---- Control sidebar (isosurface / molecule / elements) ---- */
 

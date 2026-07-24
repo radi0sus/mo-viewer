@@ -51,6 +51,141 @@ window.MOVIEWER_VIEWER = (() => {
   let lastLegendElements = [];
   let lastLegendColorOverrides = new Map();
 
+  // --- Axes gizmo (small rotating X/Y/Z indicator, see "Show axes") ---
+  let axesEnabled = false;
+  let gizmoCanvas = null;
+  let gizmoCtx = null;
+
+  // The actual molecule-frame unit vectors (1,0,0)/(0,1,0)/(0,0,1), NOT a
+  // stylized/isometric remap. This matters: the whole point of the gizmo
+  // is to let you check "is this atom really out along -z" against a
+  // cube file's real axes, so it has to track 3Dmol's coordinate
+  // convention 1:1 - molecule +x is screen-right, +y is screen-up, +z
+  // points out of the screen towards the viewer, all before any
+  // rotation. The live model rotation quaternion (from viewer.getView())
+  // is applied on top of these every frame, since rotationGroup is the
+  // parent of modelGroup in 3Dmol's scene graph (screen_vec = R(q) *
+  // molecule_vec).
+  const GIZMO_HOME = {
+    x: { x: 1, y: 0, z: 0 },
+    y: { x: 0, y: 1, z: 0 },
+    z: { x: 0, y: 0, z: 1 }
+  };
+  const GIZMO_COLORS = { x: "#e6483c", y: "#2fae4e", z: "#2f8fe6" };
+
+  function quatRotate(q, v) {
+    const tx = 2 * (q.y * v.z - q.z * v.y);
+    const ty = 2 * (q.z * v.x - q.x * v.z);
+    const tz = 2 * (q.x * v.y - q.y * v.x);
+    return {
+      x: v.x + q.w * tx + (q.y * tz - q.z * ty),
+      y: v.y + q.w * ty + (q.z * tx - q.x * tz),
+      z: v.z + q.w * tz + (q.x * ty - q.y * tx)
+    };
+  }
+
+  function getViewQuaternion() {
+    const view = viewer.getView();
+    // getView(): [posX, posY, posZ, dist, q.x, q.y, q.z, q.w, ...]
+    return { x: view[4], y: view[5], z: view[6], w: view[7] };
+  }
+
+  // Core drawing routine, shared between the small live overlay canvas
+  // and the (much larger, DPI-scaled) exported PNG canvas - see
+  // drawGizmo() and composeExportImage() below.
+  function drawAxesTriad(ctx, q, cx, cy, len, style) {
+    const { lineWidth, headLen, fontSize, labelPad } = style;
+
+    const axes = ["x", "y", "z"].map((key) => ({
+      key,
+      rotated: quatRotate(q, GIZMO_HOME[key]),
+      color: GIZMO_COLORS[key]
+    }));
+
+    // Draw back-to-front so nearer axes overlap farther ones.
+    axes.sort((a, b) => a.rotated.z - b.rotated.z);
+
+    for (const axis of axes) {
+      const endX = cx + axis.rotated.x * len;
+      const endY = cy - axis.rotated.y * len;
+      const depth = (axis.rotated.z + 1) / 2; // 0 (far) .. 1 (near)
+      const alpha = 0.55 + depth * 0.45;
+
+      // Cap the arrowhead length to a fraction of THIS axis's own
+      // projected (screen-space) length, not a fixed pixel value - a
+      // strongly foreshortened axis can project to only a few pixels,
+      // and a fixed head length would then swallow the whole shaft (or
+      // even overshoot past the origin), leaving no visible line and
+      // making the head look like it's sitting at the wrong end instead
+      // of capping off a visible shaft.
+      const projLen = Math.hypot(endX - cx, endY - cy);
+      const effHeadLen = Math.min(headLen, projLen * 0.45);
+      const angle = Math.atan2(endY - cy, endX - cx);
+      const shaftEndX = endX - effHeadLen * Math.cos(angle);
+      const shaftEndY = endY - effHeadLen * Math.sin(angle);
+
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = axis.color;
+      ctx.fillStyle = axis.color;
+      ctx.lineWidth = lineWidth;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(shaftEndX, shaftEndY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(endX, endY);
+      ctx.lineTo(
+        endX - effHeadLen * Math.cos(angle - Math.PI / 6),
+        endY - effHeadLen * Math.sin(angle - Math.PI / 6)
+      );
+      ctx.lineTo(
+        endX - effHeadLen * Math.cos(angle + Math.PI / 6),
+        endY - effHeadLen * Math.sin(angle + Math.PI / 6)
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.font = `600 ${fontSize}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const labelX = cx + axis.rotated.x * (len + labelPad);
+      const labelY = cy - axis.rotated.y * (len + labelPad);
+      ctx.fillText(axis.key.toUpperCase(), labelX, labelY);
+    }
+
+    ctx.globalAlpha = 1;
+  }
+
+  function drawGizmo() {
+    if (!axesEnabled || !gizmoCtx || !viewer) return;
+
+    const w = gizmoCanvas.width;
+    const h = gizmoCanvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const len = Math.min(w, h) * 0.27;
+
+    gizmoCtx.clearRect(0, 0, w, h);
+    drawAxesTriad(gizmoCtx, getViewQuaternion(), cx, cy, len, {
+      lineWidth: 2.5,
+      headLen: 7,
+      fontSize: 11,
+      labelPad: 13
+    });
+  }
+
+  function setAxesEnabled(enabled) {
+    axesEnabled = enabled;
+    if (!gizmoCanvas) {
+      gizmoCanvas = document.getElementById("axes-gizmo");
+      gizmoCtx = gizmoCanvas ? gizmoCanvas.getContext("2d") : null;
+    }
+    if (gizmoCanvas) gizmoCanvas.classList.toggle("visible", enabled);
+    if (enabled) drawGizmo();
+  }
+
   function init(containerId) {
     containerEl = document.getElementById(containerId);
     const css = getComputedStyle(document.documentElement);
@@ -61,6 +196,7 @@ window.MOVIEWER_VIEWER = (() => {
       backgroundColor: currentBgHex,
       antialias: true
     });
+    viewer.setViewChangeCallback(drawGizmo);
   }
 
   function setAtomClickCallback(fn) {
@@ -147,6 +283,8 @@ window.MOVIEWER_VIEWER = (() => {
   function exportPNG({ scale = 3, dpi = 300, maxDim = 3000 } = {}) {
     if (!viewer || !containerEl) return Promise.reject(new Error("Viewer not initialized"));
 
+    const axesQuat = axesEnabled ? getViewQuaternion() : null;
+
     return new Promise((resolve) => {
       // Two nested rAFs so a "rendering…" UI state (if the caller shows
       // one) actually gets painted before the synchronous resize+render
@@ -182,7 +320,7 @@ window.MOVIEWER_VIEWER = (() => {
           viewer.render();
 
           cropToContent(rawDataUrl)
-            .then((cropped) => composeExportImage(cropped, effScale))
+            .then((cropped) => composeExportImage(cropped, effScale, axesQuat))
             .then((composed) => resolve(setPngDpi(composed, dpi)));
         });
       });
@@ -198,8 +336,8 @@ window.MOVIEWER_VIEWER = (() => {
   // #viewer-legend), not part of the WebGL canvas, so pngURI() never
   // picks it up on its own — this redraws it with the Canvas 2D API
   // instead, scaled to match the export resolution.
-  function composeExportImage(dataUrl, scale) {
-    if (!lastShowLegend || !lastLegendElements.length) {
+  function composeExportImage(dataUrl, scale, axesQuat) {
+    if ((!lastShowLegend || !lastLegendElements.length) && !axesQuat) {
       return Promise.resolve(dataUrl);
     }
     return new Promise((resolve) => {
@@ -210,7 +348,23 @@ window.MOVIEWER_VIEWER = (() => {
         canvas.height = img.height;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(img, 0, 0);
-        drawLegendOnCanvas(ctx, lastLegendElements, lastLegendColorOverrides, canvas.width, canvas.height, scale);
+        if (lastShowLegend && lastLegendElements.length) {
+          drawLegendOnCanvas(ctx, lastLegendElements, lastLegendColorOverrides, canvas.width, canvas.height, scale);
+        }
+        if (axesQuat) {
+          const len = 30 * scale;
+          const labelPad = 13 * scale;
+          const margin = 14 * scale;
+          const radius = len + labelPad + 10 * scale;
+          const cx = canvas.width - margin - radius;
+          const cy = margin + radius;
+          drawAxesTriad(ctx, axesQuat, cx, cy, len, {
+            lineWidth: 2.5 * scale,
+            headLen: 7 * scale,
+            fontSize: 11 * scale,
+            labelPad
+          });
+        }
         resolve(canvas.toDataURL("image/png"));
       };
       img.onerror = () => resolve(dataUrl);
@@ -534,6 +688,7 @@ window.MOVIEWER_VIEWER = (() => {
     lastShowLegend = showLegend;
     lastLegendElements = elements;
     lastLegendColorOverrides = colorOverrides;
+    drawGizmo();
   }
 
   /*
@@ -579,6 +734,7 @@ window.MOVIEWER_VIEWER = (() => {
     }
 
     viewer.render();
+    drawGizmo();
   }
 
   function sortLegendElements(elements) {
@@ -617,6 +773,7 @@ window.MOVIEWER_VIEWER = (() => {
     viewer.zoomTo();
     viewer.zoom(0.8);
     viewer.render();
+    drawGizmo();
   }
 
   function getAtoms() {
@@ -625,6 +782,6 @@ window.MOVIEWER_VIEWER = (() => {
 
   return {
     init, load, renderMolecule, renderIso, resize, resetView, setAtomClickCallback,
-    setBondTolerance, updateBackgroundColor, getAtoms, exportPNG
+    setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled
   };
 })();
