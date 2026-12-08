@@ -52,6 +52,14 @@
   };
 
   const state = {
+    // Every cube file loaded in this session, in tab order. Each entry:
+    //   { id, name, baseName, atoms, raw, labelledAtoms: Set,
+    //     hiResVolumeCache }
+    // `atoms`, `rawCubeText`, `fileBaseName` and `labelledAtoms` below
+    // always mirror the ACTIVE entry (see activateCube()), so the rest of
+    // the render code keeps working on "the current file" unchanged.
+    cubes: [],
+    activeId: null,
     atoms: [],
     rawCubeText: null,
     // Cache for the optional "High-resolution isosurface" feature (see
@@ -62,7 +70,6 @@
     // user-configurable, so the cache only needs invalidating on a new
     // file load (see loadFile()).
     hiRes: false,
-    hiResVolumeCache: null,
     fileBaseName: "mo-viewer",
     radiusOverrides: new Map(),
     colorOverrides: new Map(),
@@ -78,12 +85,17 @@
 
   const el = {
     dropzone: document.getElementById("dropzone"),
+    dropOverlay: document.getElementById("drop-overlay"),
+    cubeBar: document.getElementById("cube-bar"),
+    cubeTabs: document.getElementById("cube-tabs"),
+    cubeAdd: document.getElementById("cube-add"),
     fileInput: document.getElementById("file-input"),
     fileMeta: document.getElementById("file-meta"),
     emptyState: document.getElementById("empty-state"),
     appMain: document.getElementById("app-main"),
     resetViewBtn: document.getElementById("reset-view"),
     exportPngBtn: document.getElementById("export-png"),
+    copyPngBtn: document.getElementById("copy-png"),
 
     isoValue: document.getElementById("iso-value"),
     isoValueLabel: document.getElementById("iso-value-label"),
@@ -114,6 +126,7 @@
   };
 
   let viewerInitialized = false;
+  let nextCubeId = 1;
   let moleculeDebounceHandle = null;
 
   function init() {
@@ -127,29 +140,56 @@
     });
 
     el.fileInput.addEventListener("change", (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (file) loadFile(file);
+      const files = e.target.files;
+      if (files && files.length) loadFiles(files);
+      el.fileInput.value = ""; // allow re-selecting the same file later
     });
 
     el.dropzone.addEventListener("click", () => el.fileInput.click());
+    el.cubeAdd.addEventListener("click", () => el.fileInput.click());
 
-    ["dragenter", "dragover"].forEach((evt) => {
-      el.dropzone.addEventListener(evt, (e) => {
-        e.preventDefault();
-        el.dropzone.classList.add("dragover");
-      });
+    // The whole browser window is the drop target. dragenter/dragleave
+    // fire for every child element crossed, so a depth counter tells us
+    // when the drag has really left the window.
+    let dragDepth = 0;
+    const isFileDrag = (e) =>
+      e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+
+    window.addEventListener("dragenter", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepth++;
+      setDropOverlay(true);
+    });
+    window.addEventListener("dragover", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    window.addEventListener("dragleave", (e) => {
+      if (!isFileDrag(e)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) setDropOverlay(false);
+    });
+    window.addEventListener("drop", (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      setDropOverlay(false);
+      const files = e.dataTransfer.files;
+      if (files && files.length) loadFiles(files);
     });
 
-    ["dragleave", "drop"].forEach((evt) => {
-      el.dropzone.addEventListener(evt, (e) => {
-        e.preventDefault();
-        el.dropzone.classList.remove("dragover");
-      });
-    });
-
-    el.dropzone.addEventListener("drop", (e) => {
-      const file = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (file) loadFile(file);
+    // ←/→ step through the loaded cubes, unless the user is typing into
+    // or adjusting a control (sliders use the arrow keys themselves).
+    window.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (state.cubes.length < 2) return;
+      e.preventDefault();
+      stepCube(e.key === "ArrowRight" ? 1 : -1);
     });
 
     el.resetViewBtn.addEventListener("click", () => Viewer.resetView());
@@ -240,6 +280,7 @@
     });
 
     el.exportPngBtn.addEventListener("click", () => exportPNG());
+    el.copyPngBtn.addEventListener("click", () => copyPNG());
 
     el.saveSettingsBtn.addEventListener("click", () => saveSettingsToFile());
     el.loadSettingsBtn.addEventListener("click", () => el.settingsFileInput.click());
@@ -261,57 +302,212 @@
     el.isoOpacityLabel.textContent = state.iso.opacity.toFixed(2);
   }
 
-  function loadFile(file) {
-    const reader = new FileReader();
+  function setDropOverlay(visible) {
+    el.dropOverlay.hidden = !visible;
+    el.dropzone.classList.toggle("dragover", visible);
+  }
 
-    reader.onload = () => {
+  function readFileText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Could not read the file."));
+      reader.readAsText(file);
+    });
+  }
+
+  // Loads one or many cube files. Files are added as tabs in natural
+  // name order (MO_9 before MO_10); the first new one becomes active.
+  // A file that is already open (same name and same content) is not
+  // duplicated — its existing tab is selected instead.
+  async function loadFiles(fileList) {
+    const files = Array.from(fileList).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+    );
+    const errors = [];
+    let firstId = null;
+
+    for (const file of files) {
       try {
-        const text = reader.result;
+        const text = await readFileText(file);
+        const existing = state.cubes.find((c) => c.name === file.name && c.raw === text);
+        if (existing) {
+          if (firstId === null) firstId = existing.id;
+          continue;
+        }
         const data = Cube.parse(text);
-
         if (!data.atoms || data.atoms.length === 0) {
           throw new Error("No atoms found in the cube header.");
         }
-
-        state.atoms = data.atoms;
-        state.rawCubeText = data.raw;
-        state.fileBaseName = file.name.replace(/\.[^/.]+$/, "") || "mo-viewer";
-        state.radiusOverrides = new Map();
-        state.colorOverrides = new Map();
-        state.hiddenElements = new Set();
-        state.labelledAtoms = new Set();
-        state.hiResVolumeCache = null;
-
-        el.emptyState.style.display = "none";
-        el.appMain.style.display = "grid";
-
-        el.fileMeta.textContent = `${file.name} \u00b7 ${data.atoms.length} atoms`;
-
-        if (!viewerInitialized) {
-          Viewer.init("viewer-3d");
-          viewerInitialized = true;
-        }
-
-        Viewer.load(state.atoms, state.rawCubeText);
-
-        const elements = [...new Set(state.atoms.map((a) => a.element))];
-        buildElementPanel(elements);
-
-        renderMolecule3D();
-        renderIso3D();
-
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => Viewer.resize());
-        });
+        const cube = {
+          id: nextCubeId++,
+          name: file.name,
+          baseName: file.name.replace(/\.[^/.]+$/, "") || "mo-viewer",
+          atoms: data.atoms,
+          raw: data.raw,
+          labelledAtoms: new Set(),
+          hiResVolumeCache: null
+        };
+        state.cubes.push(cube);
+        if (firstId === null) firstId = cube.id;
       } catch (err) {
-        const message = err instanceof Cube.CubeParseError
-          ? err.message
-          : `Unexpected error: ${err.message}`;
-        alert("Could not read this cube file:\n" + message);
+        const message = err instanceof Cube.CubeParseError ? err.message : err.message;
+        errors.push(`${file.name}: ${message}`);
       }
-    };
+    }
 
-    reader.readAsText(file);
+    renderCubeTabs();
+    if (firstId !== null) activateCube(firstId);
+
+    if (errors.length) {
+      alert(
+        (errors.length === 1 ? "Could not read this cube file:\n" : "Could not read these cube files:\n") +
+        errors.join("\n")
+      );
+    }
+  }
+
+  function getActiveCube() {
+    return state.cubes.find((c) => c.id === state.activeId) || null;
+  }
+
+  // Same atoms in the same places → it's another orbital of the same
+  // molecule, so the camera can stay where it is.
+  function sameGeometry(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i].element !== b[i].element) return false;
+      if (Math.abs(a[i].x - b[i].x) > 1e-3 || Math.abs(a[i].y - b[i].y) > 1e-3 || Math.abs(a[i].z - b[i].z) > 1e-3) return false;
+    }
+    return true;
+  }
+
+  function activateCube(id) {
+    const cube = state.cubes.find((c) => c.id === id);
+    if (!cube) return;
+    if (state.activeId === id && state.rawCubeText === cube.raw) {
+      updateTabSelection();
+      return;
+    }
+
+    const keepView = viewerInitialized && sameGeometry(state.atoms, cube.atoms);
+
+    state.activeId = id;
+    state.atoms = cube.atoms;
+    state.rawCubeText = cube.raw;
+    state.fileBaseName = cube.baseName;
+    state.labelledAtoms = cube.labelledAtoms;
+
+    el.emptyState.style.display = "none";
+    el.appMain.style.display = "grid";
+    el.fileMeta.textContent = `${cube.name} · ${cube.atoms.length} atoms`;
+
+    if (!viewerInitialized) {
+      Viewer.init("viewer-3d");
+      viewerInitialized = true;
+    }
+
+    Viewer.load(state.atoms, state.rawCubeText, { keepView });
+
+    const elements = [...new Set(state.atoms.map((a) => a.element))];
+    buildElementPanel(elements);
+
+    renderMolecule3D();
+    renderIso3D();
+    updateTabSelection();
+
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => Viewer.resize());
+    });
+  }
+
+  function stepCube(delta) {
+    const n = state.cubes.length;
+    if (n === 0) return;
+    const idx = state.cubes.findIndex((c) => c.id === state.activeId);
+    const next = state.cubes[(idx + delta + n) % n];
+    activateCube(next.id);
+  }
+
+  function closeCube(id) {
+    const idx = state.cubes.findIndex((c) => c.id === id);
+    if (idx < 0) return;
+    const wasActive = state.cubes[idx].id === state.activeId;
+    state.cubes.splice(idx, 1);
+    if (viewerInitialized) Viewer.dropIsoCache(id);
+    renderCubeTabs();
+
+    if (state.cubes.length === 0) {
+      state.activeId = null;
+      state.atoms = [];
+      state.rawCubeText = null;
+      state.labelledAtoms = new Set();
+      state.fileBaseName = "mo-viewer";
+      if (viewerInitialized) Viewer.load([], null);
+      el.fileMeta.textContent = "";
+      el.appMain.style.display = "none";
+      el.emptyState.style.display = "";
+      return;
+    }
+    if (wasActive) {
+      const next = state.cubes[Math.min(idx, state.cubes.length - 1)];
+      activateCube(next.id);
+    }
+  }
+
+  function renderCubeTabs() {
+    el.cubeBar.hidden = state.cubes.length === 0;
+    el.cubeTabs.innerHTML = "";
+
+    for (const cube of state.cubes) {
+      const tab = document.createElement("div");
+      tab.className = "cube-tab";
+      tab.setAttribute("role", "tab");
+      tab.tabIndex = 0;
+      tab.dataset.id = String(cube.id);
+      tab.title = `${cube.name} · ${cube.atoms.length} atoms`;
+
+      const name = document.createElement("span");
+      name.className = "cube-tab-name";
+      name.textContent = cube.baseName;
+
+      const close = document.createElement("span");
+      close.className = "cube-tab-close";
+      close.textContent = "×";
+      close.title = "Close";
+      close.setAttribute("role", "button");
+      close.setAttribute("aria-label", `Close ${cube.name}`);
+
+      tab.append(name, close);
+
+      tab.addEventListener("click", (e) => {
+        if (e.target === close) {
+          e.stopPropagation();
+          closeCube(cube.id);
+        } else {
+          activateCube(cube.id);
+        }
+      });
+      tab.addEventListener("auxclick", (e) => {
+        if (e.button === 1) { e.preventDefault(); closeCube(cube.id); }
+      });
+      tab.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateCube(cube.id); }
+        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); closeCube(cube.id); }
+      });
+
+      el.cubeTabs.appendChild(tab);
+    }
+    updateTabSelection();
+  }
+
+  function updateTabSelection() {
+    for (const tab of el.cubeTabs.children) {
+      const active = tab.dataset.id === String(state.activeId);
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
 
   function buildElementPanel(elements) {
@@ -359,6 +555,14 @@
   function renderIso3D() {
     if (!viewerInitialized || !state.rawCubeText) return;
 
+    // Already built for this cube with exactly these settings (e.g. when
+    // switching back to a tab) → just show the cached surfaces, no
+    // spinner, no rebuild.
+    if (Viewer.hasCachedIso(state.activeId, state.iso, state.hiRes)) {
+      Viewer.renderIso(state.iso, null, state.activeId, state.hiRes);
+      return;
+    }
+
     // addVolumetricData()/addIsosurface() run marching cubes
     // synchronously and block the main thread, so a spinner started
     // right before it wouldn't actually get painted without yielding
@@ -369,7 +573,7 @@
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         const hiResVolume = getHiResVolume();
-        Viewer.renderIso(state.iso, hiResVolume);
+        Viewer.renderIso(state.iso, hiResVolume, state.activeId, state.hiRes && !!hiResVolume);
         hideIsoSpinner();
       });
     });
@@ -382,8 +586,9 @@
   function getHiResVolume() {
     if (!state.hiRes) return null;
 
-    if (state.hiResVolumeCache) {
-      return state.hiResVolumeCache;
+    const cube = getActiveCube();
+    if (cube && cube.hiResVolumeCache) {
+      return cube.hiResVolumeCache;
     }
 
     try {
@@ -391,7 +596,7 @@
         factor: HI_RES_FACTOR,
         smoothSigma: HI_RES_SIGMA
       });
-      state.hiResVolumeCache = volume; // may be null if the field is empty
+      if (cube) cube.hiResVolumeCache = volume; // may be null if the field is empty
       return volume;
     } catch (err) {
       alert("Could not build a high-resolution isosurface:\n" + err.message);
@@ -426,6 +631,41 @@
       .finally(() => {
         el.exportPngBtn.disabled = false;
         el.exportPngBtn.textContent = originalLabel;
+      });
+  }
+
+  // Copies the exact same image as "Export PNG" to the clipboard, e.g.
+  // to paste straight into PowerPoint/Word/a chat. The ClipboardItem gets
+  // a *promise* for the blob, created synchronously inside the click
+  // handler — Safari only allows clipboard writes that start within the
+  // user gesture, and the render itself takes a moment.
+  function copyPNG() {
+    if (!viewerInitialized) return;
+    if (!navigator.clipboard || typeof window.ClipboardItem === "undefined") {
+      alert("Copying images isn't supported by this browser here.\nUse Export PNG instead.");
+      return;
+    }
+    const btn = el.copyPngBtn;
+    const originalLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Rendering…";
+
+    const blobPromise = Viewer.exportPNG({ scale: 3, dpi: 300 })
+      .then((dataUrl) => fetch(dataUrl))
+      .then((res) => res.blob());
+
+    navigator.clipboard
+      .write([new ClipboardItem({ "image/png": blobPromise })])
+      .then(() => {
+        btn.textContent = "Copied ✓";
+        setTimeout(() => { btn.textContent = originalLabel; }, 1500);
+      })
+      .catch((err) => {
+        btn.textContent = originalLabel;
+        alert("Could not copy the image to the clipboard:\n" + err.message + "\nUse Export PNG instead.");
+      })
+      .finally(() => {
+        btn.disabled = false;
       });
   }
 
@@ -490,7 +730,6 @@
       ? settings.keepHeteroH : DEFAULT_SETTINGS.keepHeteroH;
     state.hiRes = typeof settings.hiRes === "boolean"
       ? settings.hiRes : DEFAULT_SETTINGS.hiRes;
-    state.hiResVolumeCache = null;
     state.showAxes = typeof settings.showAxes === "boolean"
       ? settings.showAxes : DEFAULT_SETTINGS.showAxes;
     Viewer.setAxesEnabled(state.showAxes);

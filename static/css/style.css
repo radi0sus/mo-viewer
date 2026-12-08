@@ -91,6 +91,143 @@ button {
   white-space: nowrap;
 }
 
+/* ---- Loaded-cube tab bar ---- */
+.cube-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 0;
+  min-width: 0;
+}
+
+.cube-bar[hidden] { display: none; }
+
+.cube-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+
+.cube-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 240px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.cube-tab:hover { border-color: var(--accent); }
+
+.cube-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.cube-tab:focus-visible,
+.cube-add:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.cube-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cube-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 0.95rem;
+  line-height: 1;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.cube-tab-close:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.cube-tab.active .cube-tab-close:hover { background: rgba(255, 255, 255, 0.22); }
+
+.cube-add {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.cube-add:hover { border-color: var(--accent); color: var(--accent); }
+
+.cube-bar-hint {
+  margin-left: auto;
+  margin-bottom: 4px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- Whole-window drop target ---- */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(26, 82, 118, 0.14);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+}
+
+.drop-overlay[hidden] { display: none; }
+
+.drop-overlay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 520px);
+  padding: 36px 24px;
+  border: 2.5px dashed var(--accent);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+
+.drop-overlay-icon { font-size: 1.8rem; }
+
+@media (prefers-color-scheme: dark) {
+  .drop-overlay { background: rgba(95, 168, 211, 0.16); }
+}
+
 .empty-state {
   margin: 60px auto;
   max-width: 480px;

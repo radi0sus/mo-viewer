@@ -11,10 +11,19 @@ any static file server.
 
 ## Features
 
-- **Cube file import** — drag-and-drop or click-to-browse loading of
-  `.cube` / `.cub` files (Gaussian's `cubegen`, ORCA's `orca_plot`, etc.).
+- **Cube file import** — drop files anywhere in the browser window, or
+  click to browse, for `.cube` / `.cub` files (Gaussian's `cubegen`, ORCA's `orca_plot`, etc.).
   Atom positions are parsed directly; the volumetric grid is handed off to
   3Dmol.js as-is for the isosurface pass.
+- **Several cubes at once** — drop or select multiple files in one go (or
+  add more later); each gets a tab in the bar above the viewer. Switch
+  with a click or the ← / → keys, close with × (or middle-click). Cubes of
+  the same molecule keep the current camera orientation when switching,
+  and atom labels and the high-res cache are kept per cube.
+  Isosurfaces are built once per cube and then cached: switching back to
+  a tab just shows the existing surface again. Changing a setting
+  (isovalue, colors, …) rebuilds only the visible cube; the others catch
+  up the next time you switch to them.
 - **Isosurface controls** — isovalue (log-scale slider covering
   0.0005–1), opacity, independent show/hide and color for the positive and
   negative lobes.
@@ -26,7 +35,7 @@ any static file server.
   tight spin density right at a metal center) otherwise get when the
   isosurface region only spans a handful of the original cube's voxels.
   Off by default; building it costs roughly 1–2 s one-time when switched
-  on (cached afterwards, cleared on loading a new file).
+  on (cached per cube afterwards).
 - **Molecule rendering** — CPK-colored atom spheres, bicolor bonds
   (auto-detected from covalent radii with an adjustable tolerance),
   adjustable bond radius, click-to-toggle atom labels, and an element
@@ -43,7 +52,12 @@ any static file server.
   white background, auto-crops tightly around the molecule/isosurface,
   redraws the legend and (if enabled) the axes indicator onto the export
   canvas, and embeds 300 dpi metadata — suitable for pasting straight
-  into a paper or slide deck.
+  into a paper or slide deck. The legend stays in the bottom-left corner
+  unless it would cover part of the molecule or isosurface; then it moves
+  to the first free corner, and if no corner is free the image gets an
+  extra strip on the left for it.
+- **Copy PNG** — puts the exact same image on the clipboard, ready to
+  paste into PowerPoint, Word, a chat, etc.
 - **Settings save/load/reset** — every control in the right-hand sidebar
   (isosurface incl. the high-res toggle, bond styling, legend, axes
   indicator, per-element overrides) can be saved to a JSON file, reloaded
@@ -51,12 +65,13 @@ any static file server.
 
 ## Using it
 
-1. Open `index.html` in a browser and drop a cube file onto the field at
-   the top (or click it to browse).
+1. Open `index.html` in a browser and drop one or more cube files anywhere
+   in the window (or click the field at the top to browse).
 2. Adjust isosurface, molecule, and per-element styling from the sidebar.
    Click an atom in the 3D view to toggle its label.
-3. Drop a *different* cube file at any point to replace the current view —
-   the old molecule, bonds, labels, and isosurface are cleared first.
+3. Drop more cube files at any time — they are added as new tabs (sorted
+   by name, e.g. MO_9 before MO_10). Switch between them via the tab bar or
+   ← / →; sidebar settings apply to all of them.
 4. **Export PNG** (top of the viewer panel) saves a high-resolution,
    white-background, 300 dpi PNG named after the loaded cube file.
 5. **Settings** (bottom of the sidebar):

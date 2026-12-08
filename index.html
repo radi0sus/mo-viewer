@@ -11,16 +11,30 @@
 <header class="app-header">
   <h1>MO Viewer</h1>
   <div id="dropzone" class="dropzone">
-    <span>Open or drop a Gaussian cube file (.cube / .cub)</span>
-    <input type="file" id="file-input" accept=".cube,.cub,.txt" hidden />
+    <span>Open Gaussian cube files (.cube / .cub) — or drop them anywhere in the window</span>
+    <input type="file" id="file-input" accept=".cube,.cub,.txt" multiple hidden />
   </div>
   <div id="file-meta" class="file-meta"></div>
 </header>
 
+<nav id="cube-bar" class="cube-bar" hidden>
+  <div id="cube-tabs" class="cube-tabs" role="tablist" aria-label="Loaded cube files"></div>
+  <button id="cube-add" class="cube-add" title="Add cube files…" aria-label="Add cube files">+</button>
+  <span class="cube-bar-hint">← / → to switch</span>
+</nav>
+
 <div id="empty-state" class="empty-state">
-  No file loaded yet. Drop a Gaussian cube file (molecular orbital or
-  density, from ORCA's <code>orca_plot</code>, Gaussian's
-  <code>cubegen</code>, etc.) onto the field above, or click it to browse.
+  No file loaded yet. Drop one or more Gaussian cube files (molecular
+  orbitals or densities, from ORCA's <code>orca_plot</code>, Gaussian's
+  <code>cubegen</code>, etc.) anywhere in this window, or click the field
+  above to browse.
+</div>
+
+<div id="drop-overlay" class="drop-overlay" hidden>
+  <div class="drop-overlay-box">
+    <div class="drop-overlay-icon">⬇</div>
+    <div>Drop cube files to add them</div>
+  </div>
 </div>
 
 <main id="app-main" class="app-main">
@@ -29,6 +43,7 @@
     <div class="panel-toolbar" id="viewer-controls-row">
       <button id="reset-view" class="btn-small">Reset view</button>
       <button id="export-png" class="btn-small">Export PNG</button>
+      <button id="copy-png" class="btn-small" title="Copy the same image as Export PNG to the clipboard">Copy PNG</button>
       <span class="toolbar-divider"></span>
       <span class="filter-label">Click an atom to toggle its label</span>
     </div>

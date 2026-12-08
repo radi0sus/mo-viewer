@@ -42,6 +42,14 @@ window.MOVIEWER_VIEWER = (() => {
   let bondShapes = [];
   let labelHandles = [];
   let isoShapes = [];
+  // Isosurface cache, one entry per loaded cube (keyed by the cube id
+  // app.js passes in): { shapes, styleKey, volume }. Switching back to a
+  // cube whose surfaces were built with the same style just un-hides
+  // them — no cube parsing, no marching cubes. `volume` is the parsed
+  // 3Dmol VolumeData, kept so isovalue/color changes skip re-parsing
+  // the (large) cube text too.
+  const isoCache = new Map();
+  let currentIsoKey = null;
 
   // Snapshot of whatever renderMolecule() last drew as the legend, kept
   // around purely so exportPNG() can redraw the same legend onto the
@@ -203,7 +211,11 @@ window.MOVIEWER_VIEWER = (() => {
     onAtomClick = fn;
   }
 
-  function load(geometryAtoms, cubeTextForVolume) {
+  // options.keepView: keep the current camera (rotation/zoom) instead of
+  // re-centering on the new molecule. Used when switching between
+  // several loaded cubes of the same structure (e.g. HOMO/LUMO), so the
+  // orientation you chose carries over from one orbital to the next.
+  function load(geometryAtoms, cubeTextForVolume, options = {}) {
     // A new file replaces the previous molecule entirely — wipe every
     // shape/label/model belonging to the old one from the viewer right
     // here. (Previously the handle arrays were reset to [] in this
@@ -217,7 +229,9 @@ window.MOVIEWER_VIEWER = (() => {
       }
       for (const s of bondShapes) viewer.removeShape(s);
       for (const l of labelHandles) viewer.removeLabel(l);
-      for (const s of isoShapes) viewer.removeShape(s);
+      // Isosurfaces are NOT removed here — they live in isoCache and are
+      // only hidden, so switching back to that cube is instant.
+      for (const s of isoShapes) s.hidden = true;
       viewer.render();
     }
     clearLegend();
@@ -225,7 +239,7 @@ window.MOVIEWER_VIEWER = (() => {
     atoms = geometryAtoms || [];
     cubeRawText = cubeTextForVolume || null;
     bonds = Elements.findBonds(atoms, bondTolerancePct);
-    hasZoomed = false;
+    hasZoomed = !!(options.keepView && viewer);
     bondShapes = [];
     labelHandles = [];
     isoShapes = [];
@@ -336,33 +350,70 @@ window.MOVIEWER_VIEWER = (() => {
   // #viewer-legend), not part of the WebGL canvas, so pngURI() never
   // picks it up on its own — this redraws it with the Canvas 2D API
   // instead, scaled to match the export resolution.
+  //
+  // Legend placement: the preferred spot is still bottom-left. It only
+  // moves if it would actually cover part of the molecule/isosurface —
+  // checked against the real pixels of the cropped render. Fallback
+  // order: the other corners (bottom-right, top-left, top-right; a
+  // corner taken by the axes indicator is skipped), and if every corner
+  // overlaps, the image is widened by a white strip on the left so the
+  // legend sits bottom-left next to the molecule instead of on top of it.
   function composeExportImage(dataUrl, scale, axesQuat) {
-    if ((!lastShowLegend || !lastLegendElements.length) && !axesQuat) {
+    const wantLegend = lastShowLegend && lastLegendElements.length > 0;
+    if (!wantLegend && !axesQuat) {
       return Promise.resolve(dataUrl);
     }
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
+        const axesLen = 30 * scale;
+        const axesLabelPad = 13 * scale;
+        const axesMargin = 14 * scale;
+        const axesRadius = axesLen + axesLabelPad + 10 * scale;
+        const axesBox = axesQuat ? axesRadius * 2 + axesMargin : 0;
+
+        let legend = null;
+        let offsetX = 0;
+        let outW = img.width;
+        let outH = img.height;
+
+        if (wantLegend) {
+          const measureCtx = document.createElement("canvas").getContext("2d");
+          legend = measureLegend(measureCtx, lastLegendElements, scale);
+          const pos = chooseLegendPosition(img, legend, scale, axesBox);
+          if (pos) {
+            legend.x = pos.x;
+            legend.y = pos.y;
+          } else {
+            // Every corner overlaps → add a strip on the left.
+            const gap = 10 * scale;
+            offsetX = legend.width + legend.margin + gap;
+            outW = img.width + offsetX;
+            outH = Math.max(img.height, legend.height + legend.margin * 2);
+            legend.x = legend.margin;
+            legend.y = outH - legend.margin - legend.height;
+          }
+        }
+
         const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
+        canvas.width = outW;
+        canvas.height = outH;
         const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        if (lastShowLegend && lastLegendElements.length) {
-          drawLegendOnCanvas(ctx, lastLegendElements, lastLegendColorOverrides, canvas.width, canvas.height, scale);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.drawImage(img, offsetX, Math.round((outH - img.height) / 2));
+
+        if (legend) {
+          drawLegendOnCanvas(ctx, legend, lastLegendColorOverrides, scale);
         }
         if (axesQuat) {
-          const len = 30 * scale;
-          const labelPad = 13 * scale;
-          const margin = 14 * scale;
-          const radius = len + labelPad + 10 * scale;
-          const cx = canvas.width - margin - radius;
-          const cy = margin + radius;
-          drawAxesTriad(ctx, axesQuat, cx, cy, len, {
+          const cx = canvas.width - axesMargin - axesRadius;
+          const cy = axesMargin + axesRadius;
+          drawAxesTriad(ctx, axesQuat, cx, cy, axesLen, {
             lineWidth: 2.5 * scale,
             headLen: 7 * scale,
             fontSize: 11 * scale,
-            labelPad
+            labelPad: axesLabelPad
           });
         }
         resolve(canvas.toDataURL("image/png"));
@@ -370,6 +421,64 @@ window.MOVIEWER_VIEWER = (() => {
       img.onerror = () => resolve(dataUrl);
       img.src = dataUrl;
     });
+  }
+
+  // Returns {x, y} of the first corner where the legend panel (plus a
+  // small clearance) covers no rendered content, or null if none fits.
+  function chooseLegendPosition(img, legend, scale, axesBox) {
+    const W = img.width;
+    const H = img.height;
+    const m = legend.margin;
+    const w = legend.width;
+    const h = legend.height;
+    if (w + 2 * m > W || h + 2 * m > H) return null;
+
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const cx = c.getContext("2d");
+    cx.drawImage(img, 0, 0);
+    const { data } = cx.getImageData(0, 0, W, H);
+
+    const clearance = Math.round(6 * scale);
+    const candidates = [
+      { x: m, y: H - m - h, corner: "bl" },
+      { x: W - m - w, y: H - m - h, corner: "br" },
+      { x: m, y: m, corner: "tl" },
+      { x: W - m - w, y: m, corner: "tr" }
+    ];
+
+    for (const cand of candidates) {
+      // The axes indicator lives in the top-right corner.
+      if (axesBox && cand.corner === "tr") continue;
+      if (axesBox && cand.x + w > W - axesBox && cand.y < axesBox) continue;
+      if (regionIsBlank(data, W, H, cand.x - clearance, cand.y - clearance, w + 2 * clearance, h + 2 * clearance)) {
+        return { x: cand.x, y: cand.y };
+      }
+    }
+    return null;
+  }
+
+  // "Blank" = (almost) only white background pixels. A tiny tolerance
+  // ignores stray anti-aliasing specks so they don't push the legend away.
+  function regionIsBlank(data, W, H, x0, y0, w, h) {
+    const xs = Math.max(0, Math.floor(x0));
+    const ys = Math.max(0, Math.floor(y0));
+    const xe = Math.min(W, Math.ceil(x0 + w));
+    const ye = Math.min(H, Math.ceil(y0 + h));
+    const area = Math.max(1, (xe - xs) * (ye - ys));
+    const allowed = Math.max(2, Math.floor(area * 0.0005));
+    const threshold = 245;
+    let hits = 0;
+    for (let y = ys; y < ye; y++) {
+      let i = (y * W + xs) * 4;
+      for (let x = xs; x < xe; x++, i += 4) {
+        if (data[i] < threshold || data[i + 1] < threshold || data[i + 2] < threshold) {
+          if (++hits > allowed) return false;
+        }
+      }
+    }
+    return true;
   }
 
   function roundRectPath(ctx, x, y, w, h, r) {
@@ -382,47 +491,53 @@ window.MOVIEWER_VIEWER = (() => {
     ctx.closePath();
   }
 
-  function drawLegendOnCanvas(ctx, elements, colorOverrides, canvasW, canvasH, scale) {
+  function measureLegend(ctx, elements, scale) {
     const sorted = sortLegendElements(elements);
-    if (!sorted.length) return;
-
-    const swatchD = 12 * scale;
-    const fontSize = 14 * scale;
-    const textGap = 7 * scale;
-    const rowHeight = 20 * scale;
-    const padV = 9 * scale;
-    const padH = 13 * scale;
-    const marginLeft = 10 * scale;
-    const marginBottom = 10 * scale;
-    const radius = 8 * scale;
-
-    ctx.font = `${fontSize}px sans-serif`;
-    ctx.textBaseline = "middle";
-
+    const L = {
+      sorted,
+      swatchD: 12 * scale,
+      fontSize: 14 * scale,
+      textGap: 7 * scale,
+      rowHeight: 20 * scale,
+      padV: 9 * scale,
+      padH: 13 * scale,
+      margin: 10 * scale,
+      radius: 8 * scale,
+      x: 0,
+      y: 0
+    };
+    ctx.font = `${L.fontSize}px sans-serif`;
     let maxTextWidth = 0;
     for (const symbol of sorted) {
       maxTextWidth = Math.max(maxTextWidth, ctx.measureText(symbol).width);
     }
+    L.width = Math.ceil(L.padH * 2 + L.swatchD + L.textGap + maxTextWidth);
+    L.height = Math.ceil(L.padV * 2 + sorted.length * L.rowHeight);
+    return L;
+  }
 
-    const panelWidth = padH * 2 + swatchD + textGap + maxTextWidth;
-    const panelHeight = padV * 2 + sorted.length * rowHeight;
-    const panelX = marginLeft;
-    const panelY = canvasH - marginBottom - panelHeight;
+  function drawLegendOnCanvas(ctx, L, colorOverrides, scale) {
+    if (!L.sorted.length) return;
+    const panelX = L.x;
+    const panelY = L.y;
+
+    ctx.font = `${L.fontSize}px sans-serif`;
+    ctx.textBaseline = "middle";
 
     ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
     ctx.strokeStyle = "#c0c0c0";
     ctx.lineWidth = Math.max(1, scale);
-    roundRectPath(ctx, panelX, panelY, panelWidth, panelHeight, radius);
+    roundRectPath(ctx, panelX, panelY, L.width, L.height, L.radius);
     ctx.fill();
     ctx.stroke();
 
-    sorted.forEach((symbol, i) => {
+    L.sorted.forEach((symbol, i) => {
       const color = colorOverrides.has(symbol) ? colorOverrides.get(symbol) : Elements.getColor(symbol);
-      const rowCenterY = panelY + padV + i * rowHeight + rowHeight / 2;
-      const swatchCx = panelX + padH + swatchD / 2;
+      const rowCenterY = panelY + L.padV + i * L.rowHeight + L.rowHeight / 2;
+      const swatchCx = panelX + L.padH + L.swatchD / 2;
 
       ctx.beginPath();
-      ctx.arc(swatchCx, rowCenterY, swatchD / 2, 0, Math.PI * 2);
+      ctx.arc(swatchCx, rowCenterY, L.swatchD / 2, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.strokeStyle = "#666666";
@@ -430,7 +545,7 @@ window.MOVIEWER_VIEWER = (() => {
       ctx.stroke();
 
       ctx.fillStyle = "#1a1a1a";
-      ctx.fillText(symbol, panelX + padH + swatchD + textGap, rowCenterY);
+      ctx.fillText(symbol, panelX + L.padH + L.swatchD + L.textGap, rowCenterY);
     });
   }
 
@@ -706,35 +821,79 @@ window.MOVIEWER_VIEWER = (() => {
       the data is already numeric. When absent/null, behaves exactly as
       before (parses cubeRawText as "cube" on every call).
   */
-  function renderIso(isoStyle, hiResVolume) {
+  function isoStyleKey(isoStyle, hiRes) {
+    if (!isoStyle) return "none";
+    const { isovalue, posColor, negColor, opacity, showPos, showNeg } = isoStyle;
+    return JSON.stringify([isovalue, posColor, negColor, opacity, showPos, showNeg, !!hiRes]);
+  }
+
+  function hideAllIso() {
+    for (const entry of isoCache.values()) {
+      for (const s of entry.shapes) s.hidden = true;
+    }
+  }
+
+  // True when renderIso() for this cube/style would be a pure cache
+  // hit — app.js uses it to skip the spinner (and the hi-res build).
+  function hasCachedIso(cacheKey, isoStyle, hiRes) {
+    const entry = isoCache.get(cacheKey);
+    return !!(entry && entry.styleKey === isoStyleKey(isoStyle, hiRes));
+  }
+
+  function renderIso(isoStyle, hiResVolume, cacheKey = "default", hiRes = !!hiResVolume) {
     if (!viewer) return;
 
-    for (const s of isoShapes) viewer.removeShape(s);
-    isoShapes = [];
+    hideAllIso();
+    currentIsoKey = cacheKey;
 
-    const volume = hiResVolume || null;
-
-    if (isoStyle && (volume || cubeRawText)) {
-      const { isovalue, posColor, negColor, opacity, showPos, showNeg } = isoStyle;
-      const iso = Math.abs(isovalue);
-      if (showPos) {
-        isoShapes.push(
-          volume
-            ? viewer.addIsosurface(volume, { isoval: iso, color: posColor, opacity, smoothness: 2 })
-            : viewer.addVolumetricData(cubeRawText, "cube", { isoval: iso, color: posColor, opacity, smoothness: 2 })
-        );
-      }
-      if (showNeg) {
-        isoShapes.push(
-          volume
-            ? viewer.addIsosurface(volume, { isoval: -iso, color: negColor, opacity, smoothness: 2 })
-            : viewer.addVolumetricData(cubeRawText, "cube", { isoval: -iso, color: negColor, opacity, smoothness: 2 })
-        );
-      }
+    let entry = isoCache.get(cacheKey);
+    if (!entry) {
+      entry = { shapes: [], styleKey: null, volume: null };
+      isoCache.set(cacheKey, entry);
     }
+
+    const styleKey = isoStyleKey(isoStyle, hiRes);
+    if (entry.styleKey !== styleKey) {
+      for (const s of entry.shapes) viewer.removeShape(s);
+      entry.shapes = [];
+
+      let volume = hiResVolume || null;
+      if (!volume && cubeRawText) {
+        if (!entry.volume) entry.volume = new $3Dmol.VolumeData(cubeRawText, "cube");
+        volume = entry.volume;
+      }
+
+      if (isoStyle && volume) {
+        const { isovalue, posColor, negColor, opacity, showPos, showNeg } = isoStyle;
+        const iso = Math.abs(isovalue);
+        if (showPos) {
+          entry.shapes.push(viewer.addIsosurface(volume, { isoval: iso, color: posColor, opacity, smoothness: 2 }));
+        }
+        if (showNeg) {
+          entry.shapes.push(viewer.addIsosurface(volume, { isoval: -iso, color: negColor, opacity, smoothness: 2 }));
+        }
+      }
+      entry.styleKey = styleKey;
+    }
+
+    for (const s of entry.shapes) s.hidden = false;
+    isoShapes = entry.shapes;
 
     viewer.render();
     drawGizmo();
+  }
+
+  // Frees the cached surfaces/volume of a cube that was closed.
+  function dropIsoCache(cacheKey) {
+    const entry = isoCache.get(cacheKey);
+    if (!entry) return;
+    if (viewer) for (const s of entry.shapes) viewer.removeShape(s);
+    isoCache.delete(cacheKey);
+    if (currentIsoKey === cacheKey) {
+      isoShapes = [];
+      currentIsoKey = null;
+    }
+    if (viewer) viewer.render();
   }
 
   function sortLegendElements(elements) {
@@ -781,7 +940,7 @@ window.MOVIEWER_VIEWER = (() => {
   }
 
   return {
-    init, load, renderMolecule, renderIso, resize, resetView, setAtomClickCallback,
+    init, load, renderMolecule, renderIso, hasCachedIso, dropIsoCache, resize, resetView, setAtomClickCallback,
     setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled
   };
 })();
