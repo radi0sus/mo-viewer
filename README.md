@@ -30,12 +30,19 @@ any static file server.
   0.0005–1), opacity, independent show/hide and color for the positive and
   negative lobes.
 - **High-res isosurface (toggle)** — locally supersamples the grid around
-  the non-negligible field region (Catmull-Rom, C1-continuous — no new
-  creases at the original cell boundaries) plus a light Gaussian denoise
+  the non-negligible field region with an interpolating cubic B-spline
+  (C2-continuous: value, slope and curvature are smooth, so no ripples in
+  the rhythm of the original grid; still exact at the original grid
+  points) plus a light Gaussian denoise
   (σ = 0.35, keeps peak values within ~4% of the raw cube), fixed at 4×
   resolution. Fixes the blocky/faceted look small, steep features (e.g.
   tight spin density right at a metal center) otherwise get when the
   isosurface region only spans a handful of the original cube's voxels.
+  The surface itself is built by the app (iso-mesh.js: marching
+  tetrahedra with vertices interpolated exactly onto the isovalue and
+  normals from the field gradient) instead of 3Dmol's own isosurface,
+  whose binary voxels + fixed smoothing left faint terraces/rings
+  ("valleys") on the fine grid.
   Off by default; building it costs roughly 1–2 s one-time when switched
   on (cached per cube afterwards).
 - **Molecule rendering** — CPK-colored atom spheres, bicolor bonds
@@ -88,6 +95,11 @@ any static file server.
   skipped; it just takes a little longer. Cubes of the same molecule share
   the camera orientation; afterwards the previously active cube is shown
   again.
+- **Legend size 1× / 1.5× / 2× / 3×** (sidebar, *Molecule*, below Show
+  legend) — relative to the default, so it looks the same at every PNG
+  resolution. Applies to the legend in the viewer and in Export PNG, Copy
+  PNG, Save all PNGs and Combine; stored with Save settings. A bigger
+  legend still avoids covering the molecule (free corner or extra strip).
 - **Combine…** (shown once two or more cubes are loaded) — puts 2–4 cubes
   into one image. In the dialog: pick the cubes (max. 4), order them with
   ↑ / ↓, edit each panel's label (default: file name), optionally add
@@ -142,9 +154,13 @@ static/
     chem.js                     Element colors/radii + bond detection
     cube-import.js               Gaussian cube file parser (atoms + raw text)
     cube-supersample.js          Optional high-res isosurface: local trim +
-                                  Catmull-Rom supersampling + Gaussian
-                                  denoise, builds a 3Dmol VolumeData object
-                                  directly (no cube-text round trip)
+                                  Gaussian denoise + interpolating cubic
+                                  B-spline supersampling, builds a volume
+                                  object directly (no cube-text round trip)
+    iso-mesh.js                  Exact isosurface mesh for the high-res
+                                  volume (marching tetrahedra, gradient
+                                  normals) → viewer.addCustom()
+    zip-store.js                 Minimal ZIP writer for Save all PNGs
     viewer.js                    3Dmol.js wrapper: molecule + isosurface
                                   rendering, PNG export/crop/dpi-tagging
     ui.js                        DOM-building helpers (isovalue log-scale

@@ -45,6 +45,7 @@
     bondTolerancePct: 8,
     bondRadius: 0.07,
     showLegend: true,
+    legendScale: 1,
     keepHeteroH: false,
     hiRes: false,
     showAxes: false,
@@ -80,6 +81,7 @@
     bondRadius: DEFAULT_SETTINGS.bondRadius,
     labelledAtoms: new Set(),
     showLegend: DEFAULT_SETTINGS.showLegend,
+    legendScale: DEFAULT_SETTINGS.legendScale,
     keepHeteroH: DEFAULT_SETTINGS.keepHeteroH,
     showAxes: DEFAULT_SETTINGS.showAxes,
     iso: { ...DEFAULT_SETTINGS.iso }
@@ -132,6 +134,7 @@
     bondRadius: document.getElementById("bond-radius"),
     bondRadiusLabel: document.getElementById("bond-radius-label"),
     legendToggle: document.getElementById("legend-toggle"),
+    legendSize: document.getElementById("legend-size"),
     clearLabelsBtn: document.getElementById("clear-labels"),
     axesToggle: document.getElementById("axes-toggle"),
 
@@ -357,6 +360,15 @@
       state.showLegend = el.legendToggle.checked;
       renderMolecule3D();
     });
+
+    // Legend size 1x–3x (relative): on screen and in every export.
+    el.legendSize.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      state.legendScale = parseFloat(b.dataset.scale);
+      applyLegendScale();
+    });
+    applyLegendScale();
 
     el.axesToggle.addEventListener("change", () => {
       state.showAxes = el.axesToggle.checked;
@@ -765,6 +777,15 @@
     } else if (!Viewer.isAtBestView()) {
       el.bestViewBtn.textContent = "Best view";
       el.bestViewBtn.classList.remove("active");
+    }
+  }
+
+  function applyLegendScale() {
+    Viewer.setLegendScale(state.legendScale);
+    for (const b of el.legendSize.querySelectorAll(".seg-opt")) {
+      const on = parseFloat(b.dataset.scale) === state.legendScale;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
     }
   }
 
@@ -1318,6 +1339,7 @@
       bondTolerancePct: state.bondTolerancePct,
       bondRadius: state.bondRadius,
       showLegend: state.showLegend,
+      legendScale: state.legendScale,
       keepHeteroH: state.keepHeteroH,
       hiRes: state.hiRes,
       showAxes: state.showAxes,
@@ -1347,6 +1369,8 @@
       ? settings.bondRadius : DEFAULT_SETTINGS.bondRadius;
     state.showLegend = typeof settings.showLegend === "boolean"
       ? settings.showLegend : DEFAULT_SETTINGS.showLegend;
+    state.legendScale = [1, 1.5, 2, 3].includes(settings.legendScale)
+      ? settings.legendScale : DEFAULT_SETTINGS.legendScale;
     state.keepHeteroH = typeof settings.keepHeteroH === "boolean"
       ? settings.keepHeteroH : DEFAULT_SETTINGS.keepHeteroH;
     state.hiRes = typeof settings.hiRes === "boolean"
@@ -1400,6 +1424,7 @@
     el.bondRadius.value = state.bondRadius;
     fields.bondRadius.set(state.bondRadius);
     el.legendToggle.checked = state.showLegend;
+    applyLegendScale();
     el.keepHeteroH.checked = state.keepHeteroH;
     el.axesToggle.checked = state.showAxes;
     if (el.isoHiRes) el.isoHiRes.checked = state.hiRes;

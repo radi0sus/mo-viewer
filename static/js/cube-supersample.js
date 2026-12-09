@@ -35,24 +35,80 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
   const BOHR = Cube.BOHR_TO_ANGSTROM;
 
   /*
-    1D Catmull-Rom cubic interpolation between p1 and p2 (p0/p3 are the
-    neighbors on either side), t in [0,1]. Unlike trilinear/linear
-    interpolation, this is C1-continuous — no slope discontinuity at
-    the original grid-cell boundaries. That discontinuity is exactly
-    what produced the "wrinkled apple" look: linear interpolation is
-    continuous in VALUE across a cell face but kinks in SLOPE there,
-    and marching cubes faithfully turns that kink into a visible crease
-    once there's enough mesh resolution to show it.
+    Interpolating cubic B-spline (Unser / Thévenaz).
+
+    History: plain trilinear interpolation kinks in SLOPE at every
+    original grid plane ("wrinkled apple"). Catmull-Rom fixed the slope,
+    but its CURVATURE still jumps at every grid plane — and the lighting
+    of a smooth surface is very sensitive to curvature, so faint
+    "valleys" in the rhythm of the original grid stayed visible.
+
+    A cubic B-spline is C2 — value, slope AND curvature are continuous —
+    so the surface carries no trace of the original grid. On its own a
+    B-spline would smooth the data (it doesn't pass through the grid
+    values); prefiltering the values into B-spline coefficients first
+    makes it interpolating again: the field still matches the cube file
+    exactly at every grid point, so the surface doesn't shrink or soften.
+
+    Prefilter: one causal + one anti-causal recursive pass per line
+    (pole z = √3 − 2), mirror boundary conditions; evaluation: the four
+    cubic B-spline weights below. Both are O(n), separable per axis.
   */
-  function catmullRom1D(p0, p1, p2, p3, t) {
-    const t2 = t * t;
-    const t3 = t2 * t;
-    return 0.5 * (
-      2 * p1 +
-      (-p0 + p2) * t +
-      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-      (-p0 + 3 * p1 - 3 * p2 + p3) * t3
-    );
+  const BSPLINE_POLE = Math.sqrt(3) - 2; // ≈ -0.2679
+  const BSPLINE_GAIN = 6;               // (1 - z)(1 - 1/z)
+
+  // In-place prefilter of one line: arr[off + i*stride], i = 0 … n-1.
+  function prefilterLine(arr, off, stride, n) {
+    if (n < 2) return;
+    const z = BSPLINE_POLE;
+    for (let i = 0; i < n; i++) arr[off + i * stride] *= BSPLINE_GAIN;
+
+    // causal initialisation (mirror boundary, truncated sum)
+    const horizon = Math.min(n, 30); // |z|^30 ≈ 1e-17
+    let sum = arr[off];
+    let zk = z;
+    for (let i = 1; i < horizon; i++) {
+      sum += zk * arr[off + i * stride];
+      zk *= z;
+    }
+    arr[off] = sum;
+    for (let i = 1; i < n; i++) arr[off + i * stride] += z * arr[off + (i - 1) * stride];
+
+    // anti-causal initialisation + pass
+    const last = off + (n - 1) * stride;
+    arr[last] = (z / (z * z - 1)) * (arr[last] + z * arr[last - stride]);
+    for (let i = n - 2; i >= 0; i--) {
+      const o = off + i * stride;
+      arr[o] = z * (arr[o + stride] - arr[o]);
+    }
+  }
+
+  // Coefficients along all three axes of a [nx][ny][nz] box (k fastest).
+  function prefilterBox(vals, nx, ny, nz) {
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) prefilterLine(vals, (i * ny + j) * nz, 1, nz);
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) prefilterLine(vals, i * ny * nz + k, nz, ny);
+    for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) prefilterLine(vals, j * nz + k, ny * nz, nx);
+    return vals;
+  }
+
+  // Cubic B-spline evaluation from four neighbouring coefficients,
+  // t in [0,1] between c1 and c2.
+  function bspline1D(c0, c1, c2, c3, t) {
+    const t2 = t * t, t3 = t2 * t, u = 1 - t;
+    return (
+      u * u * u * c0 +
+      (3 * t3 - 6 * t2 + 4) * c1 +
+      (-3 * t3 + 3 * t2 + 3 * t + 1) * c2 +
+      t3 * c3
+    ) / 6;
+  }
+
+  // Mirror index (matches the prefilter's boundary condition).
+  function mirrorIdx(i, n) {
+    if (n === 1) return 0;
+    const period = 2 * (n - 1);
+    i = ((i % period) + period) % period;
+    return i < n ? i : period - i;
   }
 
   /*
@@ -151,7 +207,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
                       units, applied BEFORE upsampling (0 = off, the
                       raw values are interpolated as-is). This is what
                       actually removes "wrinkled apple" noise; the
-                      Catmull-Rom step alone only avoids ADDING new
+                      spline step alone only avoids ADDING new
                       creases at cell boundaries, it can't remove noise
                       already present in the data.
 
@@ -162,9 +218,10 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
     cube grids — the vast majority of ORCA/Gaussian cubegen output —
     matching the same limitation cube-import.js already documents.
 
-    Pipeline: trim -> optional Gaussian denoise (smoothSigma) -> three
-    separable 1D Catmull-Rom passes (z, then y, then x) to reach the
-    finer grid without introducing new creases.
+    Pipeline: trim -> optional Gaussian denoise (smoothSigma) -> B-spline
+    prefilter -> three separable 1D cubic B-spline passes (z, then y,
+    then x) to reach the finer grid with no trace of the original grid
+    (C2-continuous, still exact at the original grid points).
   */
   function buildHighResVolumeData(rawCubeText, options = {}) {
     const { factor = 2, marginCells = 2, relThreshold = 0.002, smoothSigma = 0.35 } = options;
@@ -223,7 +280,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
     const bnz = kMax - kMin + 1;
 
     // Extract the trimmed box into its own local-indexed array so the
-    // (optional) Gaussian pass and the Catmull-Rom passes both work
+    // (optional) Gaussian pass and the B-spline passes both work
     // against a compact, contiguous buffer instead of re-deriving
     // global indices + clamping on every read.
     let boxVals = new Float64Array(bnx * bny * bnz);
@@ -242,11 +299,11 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
 
     boxVals = smoothBox(boxVals, bnx, bny, bnz, smoothSigma);
 
+    // Grid values -> B-spline coefficients (see prefilterLine).
+    boxVals = prefilterBox(boxVals, bnx, bny, bnz);
+
     function boxAt(bi, bj, bk) {
-      const ci = bi < 0 ? 0 : bi > bnx - 1 ? bnx - 1 : bi;
-      const cj = bj < 0 ? 0 : bj > bny - 1 ? bny - 1 : bj;
-      const ck = bk < 0 ? 0 : bk > bnz - 1 ? bnz - 1 : bk;
-      return boxVals[(ci * bny + cj) * bnz + ck];
+      return boxVals[(mirrorIdx(bi, bnx) * bny + mirrorIdx(bj, bny)) * bnz + mirrorIdx(bk, bnz)];
     }
 
     const fnx = (bnx - 1) * factor + 1;
@@ -255,7 +312,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
 
     // Pass 1: upsample along z (fastest axis) only, at the original
     // (local) i, j resolution -> temp1[bnx][bny][fnz]
-    const temp1 = new Float32Array(bnx * bny * fnz);
+    const temp1 = new Float64Array(bnx * bny * fnz);
     {
       let o = 0;
       for (let bi = 0; bi < bnx; bi++) {
@@ -264,7 +321,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
             const gk = fk / factor;
             const k0 = Math.floor(gk);
             const t = gk - k0;
-            temp1[o] = catmullRom1D(
+            temp1[o] = bspline1D(
               boxAt(bi, bj, k0 - 1), boxAt(bi, bj, k0), boxAt(bi, bj, k0 + 1), boxAt(bi, bj, k0 + 2), t
             );
           }
@@ -273,12 +330,11 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
     }
 
     function temp1At(bi, bj, fk) {
-      const cbj = bj < 0 ? 0 : bj > bny - 1 ? bny - 1 : bj;
-      return temp1[(bi * bny + cbj) * fnz + fk];
+      return temp1[(bi * bny + mirrorIdx(bj, bny)) * fnz + fk];
     }
 
     // Pass 2: upsample along y using temp1 -> temp2[bnx][fny][fnz]
-    const temp2 = new Float32Array(bnx * fny * fnz);
+    const temp2 = new Float64Array(bnx * fny * fnz);
     {
       let o = 0;
       for (let bi = 0; bi < bnx; bi++) {
@@ -287,7 +343,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
           const bj0 = Math.floor(gj);
           const t = gj - bj0;
           for (let fk = 0; fk < fnz; fk++, o++) {
-            temp2[o] = catmullRom1D(
+            temp2[o] = bspline1D(
               temp1At(bi, bj0 - 1, fk), temp1At(bi, bj0, fk), temp1At(bi, bj0 + 1, fk), temp1At(bi, bj0 + 2, fk), t
             );
           }
@@ -296,8 +352,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
     }
 
     function temp2At(bi, fj, fk) {
-      const cbi = bi < 0 ? 0 : bi > bnx - 1 ? bnx - 1 : bi;
-      return temp2[(cbi * fny + fj) * fnz + fk];
+      return temp2[(mirrorIdx(bi, bnx) * fny + fj) * fnz + fk];
     }
 
     // Pass 3: upsample along x using temp2 -> data[fnx][fny][fnz]
@@ -310,7 +365,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
         const t = gi - bi0;
         for (let fj = 0; fj < fny; fj++) {
           for (let fk = 0; fk < fnz; fk++, o++) {
-            data[o] = catmullRom1D(
+            data[o] = bspline1D(
               temp2At(bi0 - 1, fj, fk), temp2At(bi0, fj, fk), temp2At(bi0 + 1, fj, fk), temp2At(bi0 + 2, fj, fk), t
             );
           }

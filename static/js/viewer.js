@@ -56,6 +56,10 @@ window.MOVIEWER_VIEWER = (() => {
   // exported canvas — the on-screen legend is an HTML overlay div, not
   // part of the WebGL canvas, so pngURI() never captures it on its own.
   let lastShowLegend = false;
+  // "Legend size" (1x–3x, relative to the default). Applies to the
+  // on-screen legend and to every exported legend; relative, so it looks
+  // the same at every PNG resolution.
+  let legendScale = 1;
   let lastLegendElements = [];
   let lastLegendColorOverrides = new Map();
 
@@ -916,16 +920,17 @@ window.MOVIEWER_VIEWER = (() => {
 
   function measureLegend(ctx, elements, scale) {
     const sorted = sortLegendElements(elements);
+    const k = scale * legendScale; // sizes of the panel itself
     const L = {
       sorted,
-      swatchD: 12 * scale,
-      fontSize: 14 * scale,
-      textGap: 7 * scale,
-      rowHeight: 20 * scale,
-      padV: 9 * scale,
-      padH: 13 * scale,
-      margin: 10 * scale,
-      radius: 8 * scale,
+      swatchD: 12 * k,
+      fontSize: 14 * k,
+      textGap: 7 * k,
+      rowHeight: 20 * k,
+      padV: 9 * k,
+      padH: 13 * k,
+      margin: 10 * scale, // distance to the image edge stays the same
+      radius: 8 * k,
       x: 0,
       y: 0
     };
@@ -1293,11 +1298,26 @@ window.MOVIEWER_VIEWER = (() => {
       if (isoStyle && volume) {
         const { isovalue, posColor, negColor, opacity, showPos, showNeg } = isoStyle;
         const iso = Math.abs(isovalue);
+        // The high-res volume gets an exact, interpolated mesh with
+        // gradient normals (iso-mesh.js); 3Dmol's own isosurface (binary
+        // voxels + fixed smoothing) leaves terraces on such a fine grid.
+        // The cube's own grid keeps 3Dmol's surface, which looks right there.
+        const useMesh = !!hiResVolume && !!window.MOVIEWER_ISOMESH;
+        const add = (isoval, color) => {
+          if (useMesh) {
+            const mesh = window.MOVIEWER_ISOMESH.build(volume, isoval);
+            if (!mesh.faceArr.length) return null;
+            return viewer.addCustom({ ...mesh, color, opacity });
+          }
+          return viewer.addIsosurface(volume, { isoval, color, opacity, smoothness: 2 });
+        };
         if (showPos) {
-          entry.shapes.push(viewer.addIsosurface(volume, { isoval: iso, color: posColor, opacity, smoothness: 2 }));
+          const s = add(iso, posColor);
+          if (s) entry.shapes.push(s);
         }
         if (showNeg) {
-          entry.shapes.push(viewer.addIsosurface(volume, { isoval: -iso, color: negColor, opacity, smoothness: 2 }));
+          const s = add(-iso, negColor);
+          if (s) entry.shapes.push(s);
         }
       }
       entry.styleKey = styleKey;
@@ -1333,9 +1353,16 @@ window.MOVIEWER_VIEWER = (() => {
     });
   }
 
+  function setLegendScale(k) {
+    legendScale = [1, 1.5, 2, 3].includes(k) ? k : 1;
+    const el = document.getElementById("viewer-legend");
+    if (el) el.style.setProperty("--legend-scale", String(legendScale));
+  }
+
   function renderLegend(elements, colorOverrides) {
     const el = document.getElementById("viewer-legend");
     if (!el) return;
+    el.style.setProperty("--legend-scale", String(legendScale));
     const sorted = sortLegendElements(elements);
     el.innerHTML = sorted
       .map((symbol) => {
@@ -1556,7 +1583,7 @@ window.MOVIEWER_VIEWER = (() => {
   return {
     init, load, renderMolecule, renderIso, hasCachedIso, dropIsoCache, resize, exportSize,
     getViewAngles, setViewAngles, onViewAnglesChange, bestView, isAtBestView,
-    renderRaw, composeGrid, resetView, setAtomClickCallback,
+    renderRaw, composeGrid, setLegendScale, resetView, setAtomClickCallback,
     setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled
   };
 })();
