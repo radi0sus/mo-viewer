@@ -110,7 +110,8 @@ any static file server.
   settings and ONE common crop, so the molecule has the same size and
   position in every panel; legend and axes indicator appear once, on the
   right. The preview renders at 1×, Copy PNG / Save PNG at the chosen
-  PNG resolution (whole image capped at 8192 px). File name:
+  PNG resolution (picker also in the dialog's footer, same setting as the
+  toolbar) (whole image capped at 8192 px). File name:
   `MO_9+MO_10_iso0.06.png` for 2–3 cubes, `combined_4x_iso0.06.png` for 4.
 - **Isovalue in file names** — every exported PNG/ZIP name ends in
   `_iso<value>`, e.g. `mo87a_iso0.06.png`, `mo-viewer-images_iso0.06.zip`.

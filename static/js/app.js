@@ -401,6 +401,7 @@
         state.pngScale = parseInt(b.dataset.scale, 10);
         try { localStorage.setItem("moviewer.pngScale", String(state.pngScale)); } catch (e) { /* ignore */ }
         updateResPicker();
+        updateCombineSize(); // the Combine dialog has the same picker
       });
     });
     updateResPicker();
@@ -1251,15 +1252,21 @@
       el.combinePreview.hidden = false;
       el.combineStatus.textContent = "";
       await el.combinePreview.decode().catch(() => {});
-      // Estimated final size at the chosen factor (preview is 1x).
-      const f = state.pngScale / (Math.min(...raws.map((r) => r.effScale)) || 1);
-      let w = el.combinePreview.naturalWidth * f, h = el.combinePreview.naturalHeight * f;
-      const fit = Math.min(1, 8192 / Math.max(w, h));
-      w = Math.round(w * fit); h = Math.round(h * fit);
-      el.combineSize.textContent = `≈ ${w} × ${h} px · ${state.pngScale}× · ${100 * state.pngScale} dpi`;
+      updateCombineSize();
     } catch (err) {
       el.combineStatus.textContent = "Preview failed: " + err.message;
     }
+  }
+
+  // Estimated final size at the chosen factor (the preview is 1x).
+  function updateCombineSize() {
+    if (el.combineDialog.hidden || el.combinePreview.hidden || !el.combinePreview.naturalWidth) return;
+    const raws = combine.order.map((id) => combine.cache.get(id)).filter(Boolean);
+    const f = state.pngScale / (raws.length ? Math.min(...raws.map((r) => r.effScale)) || 1 : 1);
+    let w = el.combinePreview.naturalWidth * f, h = el.combinePreview.naturalHeight * f;
+    const fit = Math.min(1, 8192 / Math.max(w, h));
+    w = Math.round(w * fit); h = Math.round(h * fit);
+    el.combineSize.textContent = `≈ ${w} × ${h} px · ${100 * state.pngScale} dpi`;
   }
 
   // Full-resolution render for Copy/Save.

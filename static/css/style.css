@@ -1010,3 +1010,7 @@ body.is-busy .cube-add { cursor: progress; opacity: 0.7; }
 }
 .combine-check + .control-section-title { margin-top: 14px; }
 .combine-side .seg + .hint-text { margin-top: 12px; }
+
+.modal-foot .res-picker { margin-right: 4px; }
+.modal-foot .res-picker + .res-size { margin-right: auto; }
+.modal-foot .res-size { margin-right: 0; }
