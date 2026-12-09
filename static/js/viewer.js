@@ -219,10 +219,24 @@ window.MOVIEWER_VIEWER = (() => {
     }
     lastAngles = { ...a };
     drawGizmo();
+    notifyView();
+  }
+
+  // Listeners for ANY view change (mouse, Best view animation, Alt + drag,
+  // Reset view, align to plane) — the 2D slice follows the 3D orientation.
+  const viewListeners = [];
+  function onViewChange(fn) {
+    viewListeners.push(fn);
+  }
+  function notifyView() {
+    for (const fn of viewListeners) {
+      try { fn(); } catch (e) { console.error(e); }
+    }
   }
 
   function handleViewChange() {
     drawGizmo();
+    notifyView();
     if (suppressViewNotify || !viewChangeListener) return;
     viewChangeListener(getViewAngles());
   }
@@ -425,6 +439,8 @@ window.MOVIEWER_VIEWER = (() => {
       // Isosurfaces are NOT removed here — they live in isoCache and are
       // only hidden, so switching back to that cube is instant.
       for (const s of isoShapes) s.hidden = true;
+      for (const s of planeShapes) viewer.removeShape(s);
+      planeShapes = [];
       viewer.render();
     }
     clearLegend();
@@ -626,25 +642,29 @@ window.MOVIEWER_VIEWER = (() => {
     });
   }
 
-  // ---- Combined image (2–4 panels) ----
+  // ---- Combined image (2–4 panels; also single 2D / 3D + 2D exports) ----
   //
-  // panels: [{ dataUrl, label }] — raw renders from renderRaw(), all of the
-  // same size (same viewer, same factor).
+  // panels: [{ label, images: [{ dataUrl, group }] }] — each panel is one
+  // or more raw renders placed side by side ("3d" = renderRaw(), "2d" =
+  // the slice map). The legacy shape { dataUrl, label } means one "3d"
+  // image. All images of the same group have the same size.
   //
-  // All panels get ONE common crop box (the union of everything drawn in
-  // any of them, plus padding), so the molecule has the same size and the
-  // same position in every panel and orbitals can be compared directly —
-  // cropping each panel on its own would shift and rescale them.
+  // All images of a group get ONE common crop box (the union of everything
+  // drawn in any of them, plus padding), so the molecule has the same size
+  // and the same position in every panel and orbitals can be compared
+  // directly — cropping each panel on its own would shift and rescale them.
   //
-  //   cols, rows   grid (row-major, left to right, top to bottom)
+  //   cols, rows   grid of panels (row-major)
   //   letters      prefix labels with (a), (b), …
   //   scale        the render factor (sizes of text, gaps, legend)
   //   legendElements  union of the panels' visible elements ([] = none)
   //   axesQuat     view quaternion for the axes indicator, or null
+  //   scaleBar     { pxPerA } of the 2D images → one scale bar, or null
   //   dpi          pHYs value
   //   maxDim       the final image is scaled down to fit this
   //
-  // Legend and axes indicator are drawn once, in a column at the right.
+  // Legend, axes indicator and scale bar are drawn once, in a column at
+  // the right.
   function loadImage(src) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -678,50 +698,79 @@ window.MOVIEWER_VIEWER = (() => {
   }
 
   async function composeGrid(panels, {
-    cols, rows, letters = false, labelScale = 1, scale = 1, legendElements = [], axesQuat = null, dpi = 100, maxDim = 8192
+    cols, rows, letters = false, labelScale = 1, scale = 1, legendElements = [], axesQuat = null,
+    scaleBar = null, dpi = 100, maxDim = 8192
   }) {
-    const imgs = await Promise.all(panels.map((p) => loadImage(p.dataUrl)));
-    const W = Math.max(...imgs.map((i) => i.width));
-    const H = Math.max(...imgs.map((i) => i.height));
+    const norm = panels.map((p) => ({
+      label: p.label || "",
+      images: p.images || [{ dataUrl: p.dataUrl, group: "3d" }]
+    }));
+    const loaded = await Promise.all(norm.map((p) => Promise.all(p.images.map((im) => loadImage(im.dataUrl)))));
 
-    // Union crop box over all panels.
-    let box = null;
-    for (const img of imgs) {
+    // One crop box per group (union over all panels).
+    const groups = new Map();
+    norm.forEach((p, i) => p.images.forEach((im, j) => {
+      const img = loaded[i][j];
+      let g = groups.get(im.group);
+      if (!g) { g = { W: 0, H: 0, box: null }; groups.set(im.group, g); }
+      g.W = Math.max(g.W, img.width);
+      g.H = Math.max(g.H, img.height);
       const b = contentBox(img);
-      if (!b) continue;
-      box = box
-        ? { minX: Math.min(box.minX, b.minX), minY: Math.min(box.minY, b.minY), maxX: Math.max(box.maxX, b.maxX), maxY: Math.max(box.maxY, b.maxY) }
-        : b;
+      if (b) {
+        g.box = g.box
+          ? { minX: Math.min(g.box.minX, b.minX), minY: Math.min(g.box.minY, b.minY), maxX: Math.max(g.box.maxX, b.maxX), maxY: Math.max(g.box.maxY, b.maxY) }
+          : b;
+      }
+    }));
+    for (const g of groups.values()) {
+      const box = g.box || { minX: 0, minY: 0, maxX: g.W - 1, maxY: g.H - 1 };
+      const cw0 = box.maxX - box.minX + 1, ch0 = box.maxY - box.minY + 1;
+      const padX = Math.round(cw0 * 0.04), padY = Math.round(ch0 * 0.04);
+      g.cropX = Math.max(0, box.minX - padX);
+      g.cropY = Math.max(0, box.minY - padY);
+      g.cellW = Math.min(g.W - g.cropX, cw0 + 2 * padX);
+      g.cellH = Math.min(g.H - g.cropY, ch0 + 2 * padY);
     }
-    if (!box) box = { minX: 0, minY: 0, maxX: W - 1, maxY: H - 1 };
-    const cw0 = box.maxX - box.minX + 1, ch0 = box.maxY - box.minY + 1;
-    const padX = Math.round(cw0 * 0.04), padY = Math.round(ch0 * 0.04);
-    const cropX = Math.max(0, box.minX - padX), cropY = Math.max(0, box.minY - padY);
-    const cellW = Math.min(W - cropX, cw0 + 2 * padX);
-    const cellH = Math.min(H - cropY, ch0 + 2 * padY);
 
     const s = scale;
     const margin = Math.round(12 * s);
     const gap = Math.round(16 * s);
-    const hasLabels = panels.some((p) => p.label) || letters;
+    const subGap = Math.round(14 * s);
+    const hasLabels = norm.some((p) => p.label) || letters;
     // labelScale is relative (1x = default), so it looks the same at every
     // PNG resolution — the whole image, text included, scales with `s`.
     const fontSize = Math.round(15 * s * labelScale);
     const labelH = hasLabels ? Math.round(fontSize * 1.9) : 0;
 
-    // Right-hand column: axes indicator on top, legend at the bottom.
+    const sizes = norm.map((p) => {
+      const gs = p.images.map((im) => groups.get(im.group));
+      return {
+        w: gs.reduce((acc, g) => acc + g.cellW, 0) + subGap * (gs.length - 1),
+        h: Math.max(...gs.map((g) => g.cellH))
+      };
+    });
+    const colW = Array(cols).fill(0), rowH = Array(rows).fill(0);
+    sizes.forEach((sz, i) => {
+      const c = i % cols, r = Math.floor(i / cols);
+      colW[c] = Math.max(colW[c], sz.w);
+      rowH[r] = Math.max(rowH[r], sz.h);
+    });
+
+    // Right-hand column: axes indicator on top, scale bar + legend at the bottom.
     const measureCtx = document.createElement("canvas").getContext("2d");
     const legend = legendElements.length ? measureLegend(measureCtx, legendElements, s) : null;
     const axesLen = 30 * s, axesLabelPad = 13 * s;
     const axesRadius = axesQuat ? axesLen + axesLabelPad + 10 * s : 0;
-    const sideW = Math.max(legend ? legend.width : 0, axesQuat ? axesRadius * 2 : 0);
+    const Slice = window.MOVIEWER_SLICE;
+    const bar = scaleBar && Slice ? Slice.scaleBarSize(scaleBar.pxPerA, s) : null;
+    const sideW = Math.max(legend ? legend.width : 0, axesQuat ? axesRadius * 2 : 0, bar ? bar.width + 4 * s : 0);
     const sideCol = sideW > 0 ? gap + sideW : 0;
 
-    const gridW = cols * cellW + (cols - 1) * gap;
-    const gridH = rows * (cellH + labelH) + (rows - 1) * gap;
-    const minSideH = (legend ? legend.height : 0) + (axesQuat ? axesRadius * 2 + gap : 0);
-    let outW = margin * 2 + gridW + sideCol;
-    let outH = margin * 2 + Math.max(gridH, minSideH);
+    const gridW = colW.reduce((a, b) => a + b, 0) + (cols - 1) * gap;
+    const gridH = rowH.reduce((a, b) => a + b + labelH, 0) + (rows - 1) * gap;
+    const minSideH = (legend ? legend.height : 0) + (axesQuat ? axesRadius * 2 + gap : 0) + (bar ? bar.height + gap : 0);
+    const outW = margin * 2 + gridW + sideCol;
+    const outH = margin * 2 + Math.max(gridH, minSideH);
 
     // Keep the final image within maxDim (scaled as a whole).
     const fit = Math.min(1, maxDim / Math.max(outW, outH));
@@ -734,10 +783,11 @@ window.MOVIEWER_VIEWER = (() => {
     ctx.setTransform(fit, 0, 0, fit, 0, 0);
     ctx.imageSmoothingQuality = "high";
 
-    panels.forEach((p, i) => {
+    norm.forEach((p, i) => {
       const col = i % cols, row = Math.floor(i / cols);
-      const x = margin + col * (cellW + gap);
-      const y = margin + row * (cellH + labelH + gap);
+      const cellX = margin + colW.slice(0, col).reduce((a, b) => a + b, 0) + col * gap;
+      const cellY = margin + rowH.slice(0, row).reduce((a, b) => a + b + labelH, 0) + row * gap;
+      const x = cellX + (colW[col] - sizes[i].w) / 2;
       if (hasLabels) {
         const letter = letters ? `(${String.fromCharCode(97 + i)})` : "";
         const text = [letter, p.label || ""].filter(Boolean).join(" ");
@@ -745,9 +795,15 @@ window.MOVIEWER_VIEWER = (() => {
         ctx.fillStyle = "#1a1a1a";
         ctx.textBaseline = "middle";
         ctx.textAlign = "center";
-        ctx.fillText(text, x + cellW / 2, y + labelH / 2, cellW);
+        ctx.fillText(text, x + sizes[i].w / 2, cellY + labelH / 2, Math.max(sizes[i].w, colW[col]));
       }
-      ctx.drawImage(imgs[i], cropX, cropY, cellW, cellH, x, y + labelH, cellW, cellH);
+      let ix = x;
+      p.images.forEach((im, j) => {
+        const g = groups.get(im.group);
+        const iy = cellY + labelH + (rowH[row] - g.cellH) / 2;
+        ctx.drawImage(loaded[i][j], g.cropX, g.cropY, g.cellW, g.cellH, ix, iy, g.cellW, g.cellH);
+        ix += g.cellW + subGap;
+      });
     });
 
     if (sideCol) {
@@ -757,10 +813,15 @@ window.MOVIEWER_VIEWER = (() => {
           lineWidth: 2.5 * s, headLen: 7 * s, fontSize: 11 * s, labelPad: axesLabelPad
         });
       }
+      let bottom = outH - margin;
       if (legend) {
         legend.x = colX;
-        legend.y = outH - margin - legend.height;
+        legend.y = bottom - legend.height;
         drawLegendOnCanvas(ctx, legend, lastLegendColorOverrides, s);
+        bottom = legend.y - gap;
+      }
+      if (bar) {
+        Slice.drawScaleBar(ctx, colX + (sideW + bar.width) / 2, bottom - 2 * s, scaleBar.pxPerA, s, "#1a1a1a");
       }
     }
 
@@ -785,8 +846,11 @@ window.MOVIEWER_VIEWER = (() => {
   // corner taken by the axes indicator is skipped), and if every corner
   // overlaps, the image is widened by a white strip on the left so the
   // legend sits bottom-left next to the molecule instead of on top of it.
-  function composeExportImage(dataUrl, scale, axesQuat) {
-    const wantLegend = lastShowLegend && lastLegendElements.length > 0;
+  // legendElements: elements for the legend (2D map: the atoms drawn in
+  // it); null = the 3D legend as shown on screen.
+  function composeExportImage(dataUrl, scale, axesQuat, legendElements = null) {
+    const elements = legendElements || (lastShowLegend ? lastLegendElements : []);
+    const wantLegend = elements.length > 0;
     if (!wantLegend && !axesQuat) {
       return Promise.resolve(dataUrl);
     }
@@ -806,7 +870,7 @@ window.MOVIEWER_VIEWER = (() => {
 
         if (wantLegend) {
           const measureCtx = document.createElement("canvas").getContext("2d");
-          legend = measureLegend(measureCtx, lastLegendElements, scale);
+          legend = measureLegend(measureCtx, elements, scale);
           const pos = chooseLegendPosition(img, legend, scale, axesBox);
           if (pos) {
             legend.x = pos.x;
@@ -1042,6 +1106,37 @@ window.MOVIEWER_VIEWER = (() => {
     });
   }
 
+  /*
+    Export of the 2D map alone, finished the same way as a 3D export:
+    cropped to the content, the legend in a free corner (or a strip on the
+    left), optionally a scale bar in a strip below (right-aligned).
+      raw:  { dataUrl, effScale, pxPerA } from the slice pane's renderRaw()
+  */
+  function exportSliceImage(raw, { dpi = 300, legendElements = [], scaleBar = false } = {}) {
+    const s = raw.effScale;
+    return cropToContent(raw.dataUrl)
+      .then((cropped) => composeExportImage(cropped, s, null, legendElements.length ? legendElements : []))
+      .then((url) => (scaleBar && window.MOVIEWER_SLICE ? addScaleBarStrip(url, raw.pxPerA, s) : url))
+      .then((url) => setPngDpi(url, dpi));
+  }
+
+  function addScaleBarStrip(dataUrl, pxPerA, s) {
+    const Slice = window.MOVIEWER_SLICE;
+    return loadImage(dataUrl).then((img) => {
+      const bar = Slice.scaleBarSize(pxPerA, s);
+      const pad = Math.round(10 * s);
+      const c = document.createElement("canvas");
+      c.width = Math.max(img.width, Math.ceil(bar.width + 2 * pad));
+      c.height = Math.round(img.height + bar.height + pad);
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0);
+      Slice.drawScaleBar(ctx, c.width - pad, c.height - pad, pxPerA, s, "#1a1a1a");
+      return c.toDataURL("image/png");
+    });
+  }
+
   // ---- PNG dpi metadata (pHYs chunk) ----
   // toDataURL() never lets you set physical resolution, so we splice a
   // standard pHYs chunk into the encoded PNG bytes ourselves, right after
@@ -1134,7 +1229,8 @@ window.MOVIEWER_VIEWER = (() => {
       bondRadius = 0.07,
       labelledAtoms = new Set(),
       showLegend = true,
-      keepHeteroH = false
+      keepHeteroH = false,
+      markedAtoms = null // Map<atomIndex, text>: picked atoms for "Plane: 3 atoms"
     } = moleculeStyle;
 
     if (model) viewer.removeModel(model);
@@ -1209,6 +1305,22 @@ window.MOVIEWER_VIEWER = (() => {
         showBackground: true,
         inFront: true
       }));
+    }
+
+    if (markedAtoms) {
+      for (const [idx, text] of markedAtoms) {
+        const a = atoms[idx];
+        if (!a) continue;
+        labelHandles.push(viewer.addLabel(text, {
+          position: { x: a.x, y: a.y, z: a.z },
+          backgroundColor: "#0f766e",
+          backgroundOpacity: 0.9,
+          fontColor: "white",
+          fontSize: 13,
+          showBackground: true,
+          inFront: true
+        }));
+      }
     }
 
     model.setClickable({}, true, (atom) => {
@@ -1389,6 +1501,7 @@ window.MOVIEWER_VIEWER = (() => {
     viewer.zoom(0.8);
     viewer.render();
     drawGizmo();
+    notifyView();
   }
 
   // ---- Best view (principal axes) ----
@@ -1516,6 +1629,7 @@ window.MOVIEWER_VIEWER = (() => {
       suppressViewNotify = false;
     }
     drawGizmo();
+    notifyView();
   }
 
   function slerp(a, b, t) {
@@ -1551,13 +1665,17 @@ window.MOVIEWER_VIEWER = (() => {
     const target = bestViewQuat(index);
     if (!target) return null;
 
-    if (viewAnim) cancelAnimationFrame(viewAnim);
-    const from = getViewQuaternion();
     lastBestView = { index, q: target };
-
     viewer.zoomTo();
     viewer.zoom(0.8);
+    animateToQuat(target);
+    return { index, name: BEST_VIEW_NAMES[index] };
+  }
 
+  // Animated rotation (~0.35 s) to the orientation q.
+  function animateToQuat(target) {
+    if (viewAnim) cancelAnimationFrame(viewAnim);
+    const from = getViewQuaternion();
     const duration = 350;
     const start = performance.now();
     const step = (now) => {
@@ -1573,17 +1691,81 @@ window.MOVIEWER_VIEWER = (() => {
       }
     };
     viewAnim = requestAnimationFrame(step);
-    return { index, name: BEST_VIEW_NAMES[index] };
+  }
+
+  // Rotates the 3D view so that u points right, v up (n toward the
+  // viewer) — "Align 3D view to plane" in the Slice section.
+  function alignToFrame(u, v) {
+    if (!viewer) return;
+    const n = cross3(u, v);
+    animateToQuat(quatFromRows([u, v, n]));
   }
 
   function getAtoms() {
     return atoms;
   }
 
+  // Client (page) coordinates of an atom in the 3D view, or null.
+  function atomScreenPos(index) {
+    const a = atoms[index];
+    if (!viewer || !a || !containerEl) return null;
+    const s = viewer.modelToScreen({ x: a.x, y: a.y, z: a.z }); // already page coordinates
+    return s ? { x: s.x, y: s.y } : null;
+  }
+
+  function getBonds() {
+    return bonds;
+  }
+
+  function getViewQuat() {
+    return viewer ? getViewQuaternion() : { x: 0, y: 0, z: 0, w: 1 };
+  }
+
+  // Indices of the atoms renderMolecule() draws with these settings.
+  function visibleAtomSet(hiddenElements = new Set(), keepHeteroH = false) {
+    const heteroH = keepHeteroH ? computeHeteroBondedH(atoms, bonds) : null;
+    const out = new Set();
+    for (const a of atoms) {
+      if (!hiddenElements.has(a.element) || (a.element === "H" && keepHeteroH && heteroH.has(a.index))) out.add(a.index);
+    }
+    return out;
+  }
+
+  // ---- Slice plane shown in 3D (semi-transparent quad + thin frame) ----
+  let planeShapes = [];
+  function setSlicePlane(plane) {
+    if (!viewer) return;
+    for (const s of planeShapes) viewer.removeShape(s);
+    planeShapes = [];
+    if (plane && plane.corners && plane.corners.length === 4) {
+      const P = plane.corners.map((c) => ({ x: c[0], y: c[1], z: c[2] }));
+      const n = plane.normal || [0, 0, 1];
+      const nn = { x: n[0], y: n[1], z: n[2] };
+      // 3Dmol draws custom shapes double-sided; a second winding would
+      // z-fight with the first (striped plane).
+      planeShapes.push(viewer.addCustom({
+        vertexArr: P,
+        normalArr: [nn, nn, nn, nn],
+        faceArr: [0, 1, 2, 0, 2, 3],
+        color: plane.color || "#7a8a99",
+        opacity: plane.opacity ?? 0.28
+      }));
+      for (let i = 0; i < 4; i++) {
+        planeShapes.push(viewer.addCylinder({
+          start: P[i], end: P[(i + 1) % 4], radius: 0.02,
+          color: plane.edgeColor || "#5b6b7a", fromCap: 1, toCap: 1
+        }));
+      }
+    }
+    viewer.render();
+  }
+
   return {
     init, load, renderMolecule, renderIso, hasCachedIso, dropIsoCache, resize, exportSize,
     getViewAngles, setViewAngles, onViewAnglesChange, bestView, isAtBestView,
     renderRaw, composeGrid, setLegendScale, resetView, setAtomClickCallback,
-    setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled
+    setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled,
+    onViewChange, getViewQuat, alignToFrame, exportSliceImage, getBonds, atomScreenPos, visibleAtomSet, setSlicePlane,
+    setPngDpi
   };
 })();

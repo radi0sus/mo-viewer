@@ -395,5 +395,7 @@ window.MOVIEWER_SUPERSAMPLE = (() => {
     };
   }
 
-  return { buildHighResVolumeData };
+  // prefilterBox / mirrorIdx are also used by slice.js (2D contour maps),
+  // which samples the same interpolating B-spline on an arbitrary plane.
+  return { buildHighResVolumeData, prefilterBox, mirrorIdx };
 })();

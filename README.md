@@ -45,11 +45,79 @@ any static file server.
   ("valleys") on the fine grid.
   Off by default; building it costs roughly 1–2 s one-time when switched
   on (cached per cube afterwards).
+- **View: 3D + 2D / 3D / 2D** (toolbar; the app always starts in 3D) — the
+  viewer shows the 3D view, a 2D slice (contour map) of the active cube, or
+  both side by side. Tabs, ← / →, Export PNG, Copy PNG, Save all PNGs and
+  Combine work in every mode and export what is shown.
+- **Slice (2D contour map)** (sidebar section *Slice*) — a cut through the
+  orbital as a contour map:
+  - *Plane*: **Follow view** = parallel to the screen through the
+    molecule's centre, following every rotation of the 3D view (align
+    first, e.g. with Best view); **Fixed** = the plane of the view at the
+    moment you chose it (*Set from current view* to update); **3 atoms** =
+    plane through three atoms — type their numbers (as in the atom labels,
+    e.g. `1 2 5` or `C1 C2 H5`) or *Pick in 3D* and click them (click again
+    to deselect, Escape cancels).
+  - *Offset* moves the plane along its normal (Å). π orbitals are zero in
+    the molecular plane — the map then says so and suggests an offset.
+  - *Contours* on a logarithmic scale through the isovalue (drawn bold),
+    negative values dashed, in the lobe colors. Two settings:
+    *Down to* = how far below the isovalue the lines reach (÷1 = none
+    below the isovalue, ÷2, ÷4, ÷8 default, ÷16, ÷32) — this sets how large the drawn regions are; *Density* =
+    lines per halving of the value (1 = steps of ×2, 2 = ×√2 default,
+    3, 4) — more lines without larger regions. Above the isovalue the
+    lines continue up to the largest value in the plane. Lobe on/off
+    switches apply to the map too.
+  - *Fill*: Off, Bands (default; down to the lowest line, stronger toward
+    larger |value|), From iso (only inside the bold isovalue line — the
+    filled areas are exactly the 3D lobes, the lines below stay as
+    outlines) or Smooth. Lobes that are separate in 3D can be joined by a
+    lower contour line in 2D (the value between them is above that line);
+    From iso or Down to ÷1 make the map look like the 3D lobes.
+  - *Node line* (value 0), dotted — only near the orbital, not in the
+    numerical noise far away.
+  - *Atoms within ±x Å* of the plane are drawn as circles with their
+    symbol and bonds (fainter the further away); element colors, radii and
+    hidden elements follow the sidebar.
+  - *Show atoms*: All, or only atoms that lie in the orbital — inside the
+    outermost contour line (*Outer line*) or inside the bold isovalue line
+    (*Isovalue*). Judged by the value at the atom's position in the map;
+    switched-off lobes don't count. Bonds to hidden atoms are hidden too,
+    and the map is fitted to what remains. Stored with Save (Settings card).
+  - *Plane in 3D*: semi-transparent plane in the 3D view (for Fixed
+    and 3 atoms) — it moves along live while you drag *Offset* or turn the
+    map; *Look at plane* turns the 3D view to face it.
+  - Values come from the cube grid via the same interpolating cubic
+    B-spline as the high-res isosurface (but without its denoise, so the
+    map is exact at the grid points); works for non-orthogonal grids too.
+  - In the map: wheel = zoom, drag = move, **Alt + drag** (**⌥ Option +
+    drag** on a Mac) = rotate in-plane (z rotation), double-click = fit;
+    the value under the pointer is shown at the top left. With *Follow
+    view* the rotation turns the 3D view too (both stay in sync); with
+    *Fixed* / *3 atoms* only the map turns within its plane (Reset view or
+    choosing a new plane sets it back).
+  - *Legend*: like in 3D — *Legend* and its size (Molecule card) apply to
+    the map too; it lists only the elements drawn in the map. In exports it
+    sits in a free corner (or a strip on the left), the same rule as for 3D.
+  - *Scale bar*: optional (off by default), bottom right in the map,
+    below the map in a 2D export, on the right for 3D + 2D and Combine.
+    Stored with Save (Settings card).
+  - Exports: 2D = the map (cropped) with legend (and scale bar if on);
+    3D + 2D = both side by side with legend, axes and scale bar on the
+    right. File
+    names get `_slice` or `_3d-slice` (and `_off0.8` for a shifted
+    plane). Save all and Combine use one common map scale for all cubes.
+    Combine has a *Content* choice: 3D, 2D or 3D + 2D (pairs).
 - **Molecule rendering** — CPK-colored atom spheres, bicolor bonds
   (auto-detected from covalent radii with an adjustable tolerance),
   adjustable bond radius, click-to-toggle atom labels, and an element
   legend.
-- **Show axes (toggle)** — overlays a small X/Y/Z axis indicator
+- **Sidebar cards** — every group of options (Orbital isosurface, Slice,
+  Molecule, Elements, Settings) is its own card; click the title to fold
+  it in or out (remembered in the browser). The Slice card folds in
+  automatically in the 3D view and opens with 2D or 3D + 2D. Explanations
+  are tooltips on the controls (hover) instead of text in the sidebar.
+- **Axes (toggle)** — overlays a small X/Y/Z axis indicator
   (red/green/blue) in the corner of the 3D view, tracking the cube file's
   real molecule-frame axes as you rotate — handy for checking a feature's
   orientation directly against the raw x/y/z values in the cube header.
@@ -75,7 +143,7 @@ any static file server.
   up), so the same molecule always gives the same picture. For very
   symmetric molecules the in-plane angle is arbitrary — fine-tune with
   Alt + drag.
-- **Alt + drag** (Option + drag on a Mac) in the viewer rotates the
+- **Alt + drag** (⌥ Option + drag on a Mac) in the viewer rotates the
   molecule in the screen plane (like turning a sheet of paper on a desk),
   following the pointer around the centre. Normal dragging still rotates
   freely; Reset view returns to the cube file's axes (x right, y up).
@@ -95,10 +163,10 @@ any static file server.
   skipped; it just takes a little longer. Cubes of the same molecule share
   the camera orientation; afterwards the previously active cube is shown
   again.
-- **Legend size 1× / 1.5× / 2× / 3×** (sidebar, *Molecule*, below Show
-  legend) — relative to the default, so it looks the same at every PNG
+- **Legend size 1× / 1.5× / 2× / 3×** (sidebar, *Molecule*, next to
+  Legend) — relative to the default, so it looks the same at every PNG
   resolution. Applies to the legend in the viewer and in Export PNG, Copy
-  PNG, Save all PNGs and Combine; stored with Save settings. A bigger
+  PNG, Save all PNGs and Combine; stored with Save (Settings card). A bigger
   legend still avoids covering the molecule (free corner or extra strip).
 - **Combine…** (shown once two or more cubes are loaded) — puts 2–4 cubes
   into one image. In the dialog: pick the cubes (max. 4), order them with
@@ -139,9 +207,9 @@ any static file server.
 4. **Export PNG** (top of the viewer panel) saves a high-resolution,
    white-background, 300 dpi PNG named after the loaded cube file.
 5. **Settings** (bottom of the sidebar):
-   - *Save settings…* downloads the current sidebar configuration as JSON.
-   - *Load settings…* opens a previously saved JSON file and applies it.
-   - *Reset to default* restores every sidebar control to its initial
+   - *Save…* downloads the current sidebar configuration as JSON.
+   - *Load…* opens a previously saved JSON file and applies it.
+   - *Reset* restores every sidebar control to its initial
      value.
 
 ## Project structure
@@ -161,6 +229,11 @@ static/
     iso-mesh.js                  Exact isosurface mesh for the high-res
                                   volume (marching tetrahedra, gradient
                                   normals) → viewer.addCustom()
+    slice.js                     2D slice math: B-spline field, plane
+                                  sampling, contour levels, marching
+                                  squares, drawing of the map + scale bar
+    slice-view.js                The 2D pane: zoom/pan, value readout,
+                                  off-screen render for exports
     zip-store.js                 Minimal ZIP writer for Save all PNGs
     viewer.js                    3Dmol.js wrapper: molecule + isosurface
                                   rendering, PNG export/crop/dpi-tagging
@@ -171,6 +244,13 @@ static/
 ```
 
 ## Notes & limitations
+
+- **2D map performance**: the expensive step is sampling the plane (once
+  per plane, offset or cube change; a coarse grid is used while the plane
+  moves, the fine one follows ~0.2 s later). Contours use reusable typed
+  arrays and skip cells a level cannot cross; the fill is computed per CSS
+  pixel on screen (half that while zooming / panning) and at full
+  resolution only for exports.
 
 - **Multi-orbital cube files** (header's atom count is negative, i.e. the
   file packs several MOs together) are detected and flagged in the file

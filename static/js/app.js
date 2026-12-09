@@ -6,6 +6,9 @@
   const Viewer = window.MOVIEWER_VIEWER;
   const UI = window.MOVIEWER_UI;
   const Supersample = window.MOVIEWER_SUPERSAMPLE;
+  const Slice = window.MOVIEWER_SLICE;
+  const SliceView = window.MOVIEWER_SLICEVIEW;
+  const Vec = Slice.vec;
 
   // Fixed parameters for the "High-resolution isosurface" toggle (see
   // cube-supersample.js) — not user-configurable, chosen as a balance
@@ -49,6 +52,9 @@
     keepHeteroH: false,
     hiRes: false,
     showAxes: false,
+    // 2D slice map (see slice.js / slice-view.js). The plane itself
+    // (follow view / fixed / 3 atoms) is view state, not a setting.
+    slice: { offset: 0, down: 8, density: 2, fill: "bands", nodeLine: true, atomDist: 1, atomFilter: "all", showPlane: true, showScaleBar: false },
     elements: { radius: {}, color: {}, hidden: [] }
   };
 
@@ -84,7 +90,20 @@
     legendScale: DEFAULT_SETTINGS.legendScale,
     keepHeteroH: DEFAULT_SETTINGS.keepHeteroH,
     showAxes: DEFAULT_SETTINGS.showAxes,
-    iso: { ...DEFAULT_SETTINGS.iso }
+    iso: { ...DEFAULT_SETTINGS.iso },
+    // "3d" | "2d" | "both" — what the viewer area shows (remembered in
+    // this browser). Export / Copy / Save all export what is shown.
+    viewMode: "3d",
+    slice: {
+      ...DEFAULT_SETTINGS.slice,
+      source: "view",     // "view" (follows the 3D view) | "fixed" | "atoms"
+      fixedFrame: null,   // { u, v, n } captured for "fixed"
+      atoms: [],          // three 0-based atom indices for "atoms"
+      atomsRef: null,     // view rows when the atoms were chosen (orientation)
+      rot: 0              // in-plane turn of the map (deg) for "fixed" / "atoms"
+                          // (Alt / Option + drag in the map; "view" turns the 3D view)
+    },
+    pick: { active: false, picked: [] }
   };
 
   const el = {
@@ -145,7 +164,35 @@
     saveSettingsBtn: document.getElementById("save-settings"),
     loadSettingsBtn: document.getElementById("load-settings"),
     settingsFileInput: document.getElementById("settings-file-input"),
-    resetSettingsBtn: document.getElementById("reset-settings")
+    resetSettingsBtn: document.getElementById("reset-settings"),
+
+    viewMode: document.getElementById("view-mode"),
+    viewerBody: document.getElementById("viewer-body"),
+    viewer3d: document.getElementById("viewer-3d"),
+    viewer2d: document.getElementById("viewer-2d"),
+    pickBanner: document.getElementById("pick-banner"),
+    pickBannerText: document.getElementById("pick-banner-text"),
+    pickCancel: document.getElementById("pick-cancel"),
+    sliceSource: document.getElementById("slice-source"),
+    sliceFixedRow: document.getElementById("slice-fixed-row"),
+    sliceCapture: document.getElementById("slice-capture"),
+    sliceAtomsRow: document.getElementById("slice-atoms-row"),
+    sliceAtoms: document.getElementById("slice-atoms"),
+    slicePick: document.getElementById("slice-pick"),
+    slicePlaneMsg: document.getElementById("slice-plane-msg"),
+    sliceOffset: document.getElementById("slice-offset"),
+    sliceOffsetLabel: document.getElementById("slice-offset-label"),
+    sliceDown: document.getElementById("slice-down"),
+    sliceDensity: document.getElementById("slice-density"),
+    sliceFill: document.getElementById("slice-fill"),
+    sliceAtomDist: document.getElementById("slice-atom-dist"),
+    sliceAtomDistLabel: document.getElementById("slice-atom-dist-label"),
+    sliceAtomFilter: document.getElementById("slice-atom-filter"),
+    sliceNode: document.getElementById("slice-node"),
+    sliceShowPlane: document.getElementById("slice-show-plane"),
+    sliceScaleBar: document.getElementById("slice-scale-bar"),
+    sliceAlign: document.getElementById("slice-align"),
+    combineContent: document.getElementById("combine-content")
   };
 
   let viewerInitialized = false;
@@ -157,6 +204,10 @@
 
   function init() {
     Viewer.setAtomClickCallback((atomIndex) => {
+      if (state.pick.active) {
+        pickAtom(atomIndex);
+        return;
+      }
       if (state.labelledAtoms.has(atomIndex)) {
         state.labelledAtoms.delete(atomIndex);
       } else {
@@ -221,6 +272,8 @@
     // Reset view: back to the cube file's axes (x right, y up), re-centred.
     el.resetViewBtn.addEventListener("click", () => {
       Viewer.resetView();
+      if (state.slice.rot) { state.slice.rot = 0; updatePlaneIn3D(); }
+      SliceView.resetView();
       updateBestViewLabel();
     });
 
@@ -416,14 +469,18 @@
     el.resetSettingsBtn.addEventListener("click", () => resetSettings());
 
     window.addEventListener("resize", () => {
-      Viewer.resize();
+      if (viewerInitialized) Viewer.resize();
       updateResPicker();
     });
 
     const darkModeQuery = window.matchMedia("(prefers-color-scheme: dark)");
     darkModeQuery.addEventListener("change", () => {
       if (viewerInitialized) Viewer.updateBackgroundColor();
+      SliceView.requestRender();
     });
+
+    initSlice();
+    initSectionCards();
 
     // Initial values for all number fields (the bond readouts used to be
     // hard-coded in the HTML; the editable fields start empty).
@@ -555,6 +612,7 @@
     const isoDone = renderIso3D();
     updateTabSelection();
     updateBestViewLabel();
+    updateSlice();
 
 
     requestAnimationFrame(() => {
@@ -689,8 +747,12 @@
       bondRadius: state.bondRadius,
       labelledAtoms: state.labelledAtoms,
       showLegend: state.showLegend,
-      keepHeteroH: state.keepHeteroH
+      keepHeteroH: state.keepHeteroH,
+      markedAtoms: state.pick.active
+        ? new Map(state.pick.picked.map((idx, k) => [idx, `${k + 1}`]))
+        : null
     });
+    SliceView.requestRender(); // atom colors / visibility / bonds
   }
 
   // Renders the isosurface once, immediately — called only on initial
@@ -702,6 +764,7 @@
   // (used by "Save all PNGs" to wait for each cube).
   function renderIso3D() {
     if (!viewerInitialized || !state.rawCubeText) return Promise.resolve();
+    SliceView.requestRender(); // contour levels follow the isovalue / lobe colors
 
     // Already built for this cube with exactly these settings (e.g. when
     // switching back to a tab) → just show the cached surfaces, no
@@ -783,6 +846,7 @@
 
   function applyLegendScale() {
     Viewer.setLegendScale(state.legendScale);
+    if (SliceView) SliceView.requestRender(); // the 2D legend too
     for (const b of el.legendSize.querySelectorAll(".seg-opt")) {
       const on = parseFloat(b.dataset.scale) === state.legendScale;
       b.classList.toggle("active", on);
@@ -794,6 +858,46 @@
   // is a global sidebar setting, so one value describes every image.
   function isoTag() {
     return `_iso${UI.formatIso(state.iso.isovalue)}`;
+  }
+
+  // "_slice" / "_3d-slice" (+ "_off0.5" for a shifted plane) for 2D exports.
+  function contentTag(content) {
+    if (content === "3d") return "";
+    const off = state.slice.offset;
+    const offTag = off ? `_off${Number(off.toFixed(2))}` : "";
+    return (content === "2d" ? "_slice" : "_3d-slice") + offTag;
+  }
+
+  // The image for Export PNG / Copy PNG / Save all: what the viewer shows.
+  // 3D: the usual export. 2D: the slice map with a scale bar beside it.
+  // 3D + 2D: both side by side (legend, axes and scale bar on the right).
+  // lock: 2D framing of an earlier render (Save all: same scale in every image).
+  async function renderViewPNG(lockOut = null) {
+    const o = pngOptions();
+    if (state.viewMode === "3d") return Viewer.exportPNG(o);
+    const r2 = await SliceView.renderRaw({ scale: o.scale, lock: lockOut && lockOut.lock });
+    if (lockOut && !lockOut.lock) lockOut.lock = r2.lock;
+    if (state.viewMode === "2d") {
+      // finished like a 3D export: cropped, legend in a free corner
+      return Viewer.exportSliceImage(r2, {
+        dpi: o.dpi,
+        legendElements: state.showLegend ? r2.elements : [],
+        scaleBar: state.slice.showScaleBar
+      });
+    }
+    const r3 = await Viewer.renderRaw({ scale: o.scale });
+    return Viewer.composeGrid(
+      [{ images: [{ dataUrl: r3.dataUrl, group: "3d" }, { dataUrl: r2.dataUrl, group: "2d" }] }],
+      {
+        cols: 1, rows: 1,
+        scale: Math.min(r3.effScale, r2.effScale),
+        legendElements: r3.legendElements,
+        axesQuat: r3.axesQuat,
+        scaleBar: state.slice.showScaleBar ? { pxPerA: r2.pxPerA } : null,
+        dpi: o.dpi,
+        maxDim: 8192
+      }
+    );
   }
 
   // Export options for the chosen factor. dpi scales with it (100 dpi per
@@ -809,7 +913,14 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-checked", on ? "true" : "false");
     });
-    const size = viewerInitialized ? Viewer.exportSize(state.pngScale) : null;
+    let size = viewerInitialized ? Viewer.exportSize(state.pngScale) : null;
+    if (size && state.viewMode !== "3d") {
+      const r = el.viewer2d.getBoundingClientRect();
+      const s2 = { width: Math.round(r.width * state.pngScale), height: Math.round(r.height * state.pngScale) };
+      size = state.viewMode === "2d"
+        ? { ...s2, limited: false }
+        : { width: size.width + s2.width, height: Math.max(size.height, s2.height), limited: size.limited };
+    }
     if (size) {
       el.resSize.textContent = `≤ ${size.width} × ${size.height} px`;
       el.resSize.title = (size.limited
@@ -827,9 +938,9 @@
     el.exportPngBtn.disabled = true;
     el.exportPngBtn.textContent = "Rendering…";
 
-    Viewer.exportPNG(pngOptions())
+    renderViewPNG()
       .then((dataUrl) => {
-        downloadDataUrl(dataUrl, `${state.fileBaseName}${isoTag()}.png`);
+        downloadDataUrl(dataUrl, `${state.fileBaseName}${contentTag(state.viewMode)}${isoTag()}.png`);
       })
       .catch((err) => {
         alert("Could not export PNG:\n" + err.message);
@@ -856,7 +967,7 @@
     btn.disabled = true;
     btn.textContent = "Rendering…";
 
-    const blobPromise = Viewer.exportPNG(pngOptions())
+    const blobPromise = renderViewPNG()
       .then((dataUrl) => fetch(dataUrl))
       .then((res) => res.blob());
 
@@ -895,6 +1006,7 @@
     const files = [];
     const usedNames = new Set();
     const failed = [];
+    const sliceLock = {}; // 2D maps: framing of the first one for all
 
     state.busy = true;
     document.body.classList.add("is-busy");
@@ -907,9 +1019,9 @@
         btn.textContent = `Rendering ${i + 1}/${queue.length}…`;
         try {
           await activateCube(cube.id);
-          const dataUrl = await Viewer.exportPNG(pngOptions());
+          const dataUrl = await renderViewPNG(sliceLock);
 
-          const tag = isoTag();
+          const tag = contentTag(state.viewMode) + isoTag();
           let name = `${cube.baseName}${tag}.png`;
           for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${cube.baseName}_${n}${tag}.png`;
           usedNames.add(name.toLowerCase());
@@ -923,7 +1035,7 @@
       if (files.length) {
         btn.textContent = "Packing ZIP…";
         const zip = ZipStore.build(files);
-        const zipName = files.length === 1 ? files[0].name.replace(/\.png$/, "") : `mo-viewer-images${isoTag()}`;
+        const zipName = files.length === 1 ? files[0].name.replace(/\.png$/, "") : `mo-viewer-images${contentTag(state.viewMode)}${isoTag()}`;
         downloadBlob(zip, `${zipName}.zip`);
       }
       if (failed.length) {
@@ -952,6 +1064,7 @@
     order: [],            // selected cube ids, in panel order
     labels: new Map(),    // id → panel label (default: file name)
     layout: "auto",       // auto | row | column | grid
+    content: "3d",        // 3d | 2d | both (3D and slice side by side)
     labelScale: 1,        // panel label size relative to default (1–3)
     cache: new Map(),     // id → preview render (1x), valid while open
     rendering: false,
@@ -963,7 +1076,14 @@
     if (layout === "column") return { cols: 1, rows: n };
     if (layout === "grid" && n === 4) return { cols: 2, rows: 2 };
     if (layout === "row") return { cols: n, rows: 1 };
-    return n === 4 ? { cols: 2, rows: 2 } : { cols: n, rows: 1 }; // auto
+    if (n === 4) return { cols: 2, rows: 2 }; // auto
+    // auto: 3D + 2D pairs are wide → one below the other
+    return combine.content === "both" ? { cols: 1, rows: n } : { cols: n, rows: 1 };
+  }
+
+  // Smallest factor actually rendered in a combine raw ({ r3, r2 }).
+  function rawEffScale(r) {
+    return Math.min(r.r3 ? r.r3.effScale : Infinity, r.r2 ? r.r2.effScale : Infinity);
   }
 
   function combineLabel(id) {
@@ -978,7 +1098,7 @@
       .filter(Boolean)
       .map((c) => c.baseName);
     const base = names.length <= 3 ? names.join("+") : `combined_${names.length}x`;
-    return `${base}${isoTag()}.png`;
+    return `${base}${contentTag(combine.content)}${isoTag()}.png`;
   }
 
   function bindCombineDialog() {
@@ -1000,6 +1120,15 @@
       scheduleCombineCompose();
     });
     el.combineLetters.addEventListener("change", () => scheduleCombineCompose());
+    el.combineContent.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b || combine.rendering) return;
+      if (combine.content === b.dataset.content) return;
+      combine.content = b.dataset.content;
+      combine.cache.clear();
+      updateCombineControls();
+      refreshCombinePreview();
+    });
 
     // Label size: relative to the default, so it looks the same at any
     // PNG resolution. Remembered in this browser.
@@ -1032,6 +1161,7 @@
       }
     }
     combine.cache.clear();
+    combine.content = state.viewMode; // start with what the viewer shows
     el.combinePreview.hidden = true;
     el.combinePreview.removeAttribute("src");
     el.combineDialog.hidden = false;
@@ -1148,6 +1278,12 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-checked", on ? "true" : "false");
     }
+    for (const b of el.combineContent.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.content === combine.content;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      b.disabled = combine.rendering;
+    }
     const ok = n >= 2 && !combine.rendering;
     el.combineCopy.disabled = !ok;
     el.combineSave.disabled = !ok;
@@ -1159,6 +1295,11 @@
   async function renderCombinePanels(ids, scale, useCache, onProgress) {
     const startId = state.activeId;
     const out = [];
+    let lock = null; // 2D maps: framing of the first panel for all panels
+    if (useCache) {
+      const firstCached = ids.map((id) => combine.cache.get(id)).find((r) => r && r.r2);
+      if (firstCached) lock = firstCached.r2.lock;
+    }
     state.busy = true;
     document.body.classList.add("is-busy");
     try {
@@ -1170,7 +1311,12 @@
         }
         if (onProgress) onProgress(i + 1, ids.length);
         await activateCube(id);
-        const raw = await Viewer.renderRaw({ scale });
+        const raw = {};
+        if (combine.content !== "2d") raw.r3 = await Viewer.renderRaw({ scale });
+        if (combine.content !== "3d") {
+          raw.r2 = await SliceView.renderRaw({ scale, lock });
+          if (!lock) lock = raw.r2.lock;
+        }
         if (useCache) combine.cache.set(id, raw);
         out.push(raw);
       }
@@ -1186,17 +1332,28 @@
     const n = raws.length;
     const { cols, rows } = combineGrid(n, combine.layout);
     const legendElements = [];
-    for (const r of raws) for (const e of r.legendElements) if (!legendElements.includes(e)) legendElements.push(e);
+    for (const r of raws) {
+      if (r.r3) for (const e of r.r3.legendElements) if (!legendElements.includes(e)) legendElements.push(e);
+      if (r.r2 && state.showLegend) for (const e of r.r2.elements || []) if (!legendElements.includes(e)) legendElements.push(e);
+    }
+    const first2d = raws.find((r) => r.r2);
     return Viewer.composeGrid(
-      raws.map((r, i) => ({ dataUrl: r.dataUrl, label: combineLabel(combine.order[i]).trim() })),
+      raws.map((r, i) => ({
+        label: combineLabel(combine.order[i]).trim(),
+        images: [
+          ...(r.r3 ? [{ dataUrl: r.r3.dataUrl, group: "3d" }] : []),
+          ...(r.r2 ? [{ dataUrl: r.r2.dataUrl, group: "2d" }] : [])
+        ]
+      })),
       {
         cols,
         rows,
         letters: el.combineLetters.checked,
         labelScale: combine.labelScale,
-        scale: Math.min(...raws.map((r) => r.effScale)) || scale,
+        scale: Math.min(...raws.map(rawEffScale)) || scale,
         legendElements,
-        axesQuat: raws[0].axesQuat,
+        axesQuat: raws[0].r3 ? raws[0].r3.axesQuat : null,
+        scaleBar: first2d && state.slice.showScaleBar ? { pxPerA: first2d.r2.pxPerA } : null,
         dpi: 100 * state.pngScale,
         maxDim: 8192
       }
@@ -1216,17 +1373,23 @@
     if (combine.rendering) { combine.queued = true; return; }
     combine.rendering = true;
     updateCombineControls();
+    let failed = false;
     try {
       const ids = combine.order.slice();
       await renderCombinePanels(ids, 1, true, (i, n) => {
         el.combineStatus.textContent = `Rendering preview ${i}/${n}…`;
       });
     } catch (err) {
+      failed = true;
+      el.combinePreview.hidden = true;
       el.combineStatus.textContent = "Preview failed: " + err.message;
     } finally {
       combine.rendering = false;
       updateCombineControls();
     }
+    // Without this a failing panel was rendered again and again (the
+    // compose step below re-requests missing panels).
+    if (failed && !combine.queued) return;
     if (combine.queued) {
       combine.queued = false;
       return refreshCombinePreview();
@@ -1262,7 +1425,7 @@
   function updateCombineSize() {
     if (el.combineDialog.hidden || el.combinePreview.hidden || !el.combinePreview.naturalWidth) return;
     const raws = combine.order.map((id) => combine.cache.get(id)).filter(Boolean);
-    const f = state.pngScale / (raws.length ? Math.min(...raws.map((r) => r.effScale)) || 1 : 1);
+    const f = state.pngScale / (raws.length ? Math.min(...raws.map(rawEffScale)) || 1 : 1);
     let w = el.combinePreview.naturalWidth * f, h = el.combinePreview.naturalHeight * f;
     const fit = Math.min(1, 8192 / Math.max(w, h));
     w = Math.round(w * fit); h = Math.round(h * fit);
@@ -1350,6 +1513,17 @@
       keepHeteroH: state.keepHeteroH,
       hiRes: state.hiRes,
       showAxes: state.showAxes,
+      slice: {
+        offset: state.slice.offset,
+        down: state.slice.down,
+        density: state.slice.density,
+        fill: state.slice.fill,
+        nodeLine: state.slice.nodeLine,
+        atomDist: state.slice.atomDist,
+        atomFilter: state.slice.atomFilter,
+        showScaleBar: state.slice.showScaleBar,
+        showPlane: state.slice.showPlane
+      },
       elements: {
         radius: Object.fromEntries(state.radiusOverrides),
         color: Object.fromEntries(state.colorOverrides),
@@ -1386,6 +1560,19 @@
       ? settings.showAxes : DEFAULT_SETTINGS.showAxes;
     Viewer.setAxesEnabled(state.showAxes);
 
+    const sl = settings.slice || {};
+    const D = DEFAULT_SETTINGS.slice;
+    const numOr = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+    state.slice.offset = numOr(sl.offset, D.offset);
+    state.slice.down = [1, 2, 4, 8, 16, 32].includes(sl.down) ? sl.down : D.down;
+    state.slice.density = [1, 2, 3, 4].includes(sl.density) ? sl.density : D.density;
+    state.slice.fill = ["off", "bands", "iso", "smooth"].includes(sl.fill) ? sl.fill : D.fill;
+    state.slice.nodeLine = typeof sl.nodeLine === "boolean" ? sl.nodeLine : D.nodeLine;
+    state.slice.atomDist = numOr(sl.atomDist, D.atomDist);
+    state.slice.atomFilter = ["all", "outer", "iso"].includes(sl.atomFilter) ? sl.atomFilter : D.atomFilter;
+    state.slice.showPlane = typeof sl.showPlane === "boolean" ? sl.showPlane : D.showPlane;
+    state.slice.showScaleBar = typeof sl.showScaleBar === "boolean" ? sl.showScaleBar : D.showScaleBar;
+
     state.radiusOverrides = new Map();
     state.colorOverrides = new Map();
     state.hiddenElements = new Set();
@@ -1410,6 +1597,7 @@
 
     renderMolecule3D();
     renderIso3D();
+    updateSlice();
   }
 
   // Pushes `state` back into the actual DOM controls — needed after
@@ -1435,6 +1623,7 @@
     el.keepHeteroH.checked = state.keepHeteroH;
     el.axesToggle.checked = state.showAxes;
     if (el.isoHiRes) el.isoHiRes.checked = state.hiRes;
+    syncSliceControls();
   }
 
   function saveSettingsToFile() {
@@ -1457,6 +1646,456 @@
 
   function resetSettings() {
     applySettings(DEFAULT_SETTINGS);
+  }
+
+  // ================= Slice (2D contour map) =================
+  //
+  // The plane: "view" = parallel to the screen through the molecule's
+  // centre, following every 3D rotation; "fixed" = the view's plane at the
+  // moment it was set; "atoms" = through three atoms. The map itself is
+  // drawn by slice-view.js, which asks for everything through the getters
+  // passed in initSlice().
+  const sliceFields = {}; // number fields
+
+  function initSlice() {
+    SliceView.init(el.viewer2d, {
+      getField: () => {
+        const cube = getActiveCube();
+        if (!cube) return null;
+        if (!cube.sliceField) cube.sliceField = Slice.buildField(cube.raw);
+        return cube.sliceField;
+      },
+      getFrame: () => computeSliceFrame(),
+      getStyle: () => ({
+        iso: state.iso,
+        down: state.slice.down,
+        density: state.slice.density,
+        fill: state.slice.fill,
+        nodeLine: state.slice.nodeLine,
+        atomDist: state.slice.atomDist,
+        atomFilter: state.slice.atomFilter,
+        offset: state.slice.offset,
+        showScaleBar: state.slice.showScaleBar,
+        showLegend: state.showLegend,
+        legendScale: state.legendScale
+      }),
+      getMolecule: () => ({
+        atoms: state.atoms,
+        bonds: viewerInitialized ? Viewer.getBonds() : [],
+        visible: viewerInitialized ? Viewer.visibleAtomSet(state.hiddenElements, state.keepHeteroH) : null,
+        colorOf: (e) => (state.colorOverrides.has(e) ? state.colorOverrides.get(e) : Elements.getColor(e)),
+        radiusOf: (e) => (state.radiusOverrides.has(e) ? state.radiusOverrides.get(e) : Elements.getDefaultSphereRadius(e))
+      }),
+      // Exports are based on the 2D pane's size; while it is hidden (3D
+      // view, e.g. for Combine) on the 3D viewer's size.
+      // Alt / Option + drag in the map: turn it in its plane. In "Follow
+      // view" the 3D view is turned (in-plane), so both stay in sync.
+      onRotate: (deg) => {
+        if (state.slice.source === "view") {
+          if (!viewerInitialized) return;
+          const a = Viewer.getViewAngles();
+          Viewer.setViewAngles({ ...a, inPlane: a.inPlane + deg });
+          updateBestViewLabel();
+        } else {
+          state.slice.rot = (((state.slice.rot + deg) % 360) + 540) % 360 - 180;
+          SliceView.requestRender(true);
+          schedulePlaneIn3D();
+        }
+      },
+      onRotateEnd: () => updatePlaneIn3D(),
+      getRawSizeCss: () => {
+        const r = (SliceView.isVisible() ? el.viewer2d : el.viewer3d).getBoundingClientRect();
+        return { width: Math.max(50, r.width), height: Math.max(50, r.height) };
+      }
+    });
+
+    // The plane follows the 3D rotation (not zoom/pan) in "Follow view".
+    let lastQ = null;
+    Viewer.onViewChange(() => {
+      if (state.viewMode === "3d" || state.slice.source !== "view") return;
+      const q = Viewer.getViewQuat();
+      if (lastQ && Math.abs(q.x - lastQ.x) + Math.abs(q.y - lastQ.y) + Math.abs(q.z - lastQ.z) + Math.abs(q.w - lastQ.w) < 1e-7) return;
+      lastQ = q;
+      SliceView.requestRender(true);
+    });
+
+    // View mode: always starts in 3D (the most used view); not remembered.
+    try { localStorage.removeItem("moviewer.viewMode"); } catch (e) { /* ignore */ }
+    el.viewMode.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (b) setViewMode(b.dataset.mode);
+    });
+    applyViewMode();
+
+    // Plane source
+    el.sliceSource.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      const src = b.dataset.source;
+      if (src !== state.slice.source) state.slice.rot = 0;
+      if (src === "fixed") state.slice.fixedFrame = viewRows(); // capture now
+      if (src === "atoms" && state.slice.atoms.length !== 3) {
+        state.slice.source = "atoms";
+        syncSliceControls();
+        startPick();
+        return;
+      }
+      state.slice.source = src;
+      syncSliceControls();
+      updateSlice();
+    });
+    el.sliceCapture.addEventListener("click", () => {
+      state.slice.fixedFrame = viewRows();
+      state.slice.rot = 0;
+      updateSlice();
+    });
+    el.sliceAtoms.addEventListener("change", () => {
+      const idx = parseAtomList(el.sliceAtoms.value);
+      el.sliceAtoms.classList.toggle("invalid", !idx);
+      if (!idx) return;
+      state.slice.atoms = idx;
+      state.slice.atomsRef = viewRows();
+      state.slice.rot = 0;
+      state.slice.source = "atoms";
+      syncSliceControls();
+      updateSlice();
+    });
+    el.sliceAtoms.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); el.sliceAtoms.blur(); }
+    });
+    el.slicePick.addEventListener("click", () => (state.pick.active ? cancelPick() : startPick()));
+    el.pickCancel.addEventListener("click", () => cancelPick());
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.pick.active && el.combineDialog.hidden) { e.preventDefault(); cancelPick(); }
+    });
+
+    // Offset / lines / atom distance: slider + number field
+    sliceFields.offset = UI.numberField(el.sliceOffsetLabel, {
+      unit: "Å",
+      format: (v) => (v > 0 ? "+" : "") + v.toFixed(2),
+      min: -20,
+      max: 20,
+      step: UI.linearStep(0.05, 2),
+      onCommit: (v) => { state.slice.offset = v; el.sliceOffset.value = v; updateSlice(); }
+    });
+    el.sliceOffset.addEventListener("input", () => {
+      state.slice.offset = parseFloat(el.sliceOffset.value);
+      sliceFields.offset.set(state.slice.offset);
+      SliceView.requestRender(true);
+      schedulePlaneIn3D(); // the plane in 3D moves along while dragging
+    });
+    el.sliceOffset.addEventListener("change", () => updateSlice());
+
+    // Contour levels: how far down (range) and how many per halving (density)
+    el.sliceDown.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      state.slice.down = parseInt(b.dataset.down, 10);
+      syncSliceControls();
+      SliceView.requestRender();
+    });
+    el.sliceDensity.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      state.slice.density = parseInt(b.dataset.density, 10);
+      syncSliceControls();
+      SliceView.requestRender();
+    });
+
+    sliceFields.atomDist = UI.numberField(el.sliceAtomDistLabel, {
+      unit: "Å",
+      format: (v) => v.toFixed(2),
+      min: 0,
+      max: 20,
+      step: UI.linearStep(0.05, 2),
+      onCommit: (v) => { state.slice.atomDist = v; el.sliceAtomDist.value = v; SliceView.requestRender(); }
+    });
+    el.sliceAtomDist.addEventListener("input", () => {
+      state.slice.atomDist = parseFloat(el.sliceAtomDist.value);
+      sliceFields.atomDist.set(state.slice.atomDist);
+      SliceView.requestRender();
+    });
+
+    el.sliceFill.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      state.slice.fill = b.dataset.fill;
+      syncSliceControls();
+      SliceView.requestRender();
+    });
+    el.sliceAtomFilter.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      state.slice.atomFilter = b.dataset.filter;
+      syncSliceControls();
+      SliceView.requestRender();
+    });
+    el.sliceNode.addEventListener("change", () => {
+      state.slice.nodeLine = el.sliceNode.checked;
+      SliceView.requestRender();
+    });
+    el.sliceScaleBar.addEventListener("change", () => {
+      state.slice.showScaleBar = el.sliceScaleBar.checked;
+      SliceView.requestRender();
+    });
+    el.sliceShowPlane.addEventListener("change", () => {
+      state.slice.showPlane = el.sliceShowPlane.checked;
+      updatePlaneIn3D();
+    });
+    el.sliceAlign.addEventListener("click", () => {
+      const fr = computeSliceFrame();
+      if (!fr || fr.error || !viewerInitialized) return;
+      if (state.slice.source === "view") return; // already looking at it
+      Viewer.alignToFrame(fr.u, fr.v);
+    });
+
+    syncSliceControls();
+  }
+
+  // Sidebar cards (<details>): open/closed is remembered in this browser.
+  // The Slice card follows the view mode: closed for 3D, open with 2D.
+  function initSectionCards() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem("moviewer.sections") || "{}") || {}; } catch (e) { saved = {}; }
+    for (const d of document.querySelectorAll(".sidebar-panel details[data-key]")) {
+      const key = d.dataset.key;
+      if (key !== "slice" && typeof saved[key] === "boolean") d.open = saved[key];
+      d.addEventListener("toggle", () => {
+        saved[key] = d.open;
+        try { localStorage.setItem("moviewer.sections", JSON.stringify(saved)); } catch (e) { /* ignore */ }
+      });
+    }
+    syncSliceCard();
+  }
+
+  function syncSliceCard() {
+    const card = document.getElementById("slice-section");
+    if (card) card.open = state.viewMode !== "3d";
+  }
+
+  function setViewMode(mode) {
+    if (!["3d", "2d", "both"].includes(mode) || mode === state.viewMode) return;
+    state.viewMode = mode;
+    applyViewMode();
+  }
+
+  function applyViewMode() {
+    const mode = state.viewMode;
+    el.viewerBody.classList.remove("mode-3d", "mode-2d", "mode-both");
+    el.viewerBody.classList.add(`mode-${mode}`);
+    for (const b of el.viewMode.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.mode === mode;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    if (mode === "2d" && state.pick.active) cancelPick();
+    syncSliceCard();
+    requestAnimationFrame(() => {
+      if (viewerInitialized) Viewer.resize();
+      updateResPicker();
+      SliceView.requestRender();
+      updatePlaneIn3D();
+    });
+  }
+
+  // Rows of the view rotation = model directions of screen right / up / toward the viewer.
+  function viewRows() {
+    const q = Viewer.getViewQuat();
+    const l = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+    const x = q.x / l, y = q.y / l, z = q.z / l, w = q.w / l;
+    return {
+      u: [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+      v: [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+      n: [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+    };
+  }
+
+  function centroid(atoms) {
+    const c = [0, 0, 0];
+    for (const a of atoms) { c[0] += a.x; c[1] += a.y; c[2] += a.z; }
+    const n = atoms.length || 1;
+    return [c[0] / n, c[1] / n, c[2] / n];
+  }
+
+  // Turns u, v about n so the map content turns counter-clockwise by deg.
+  function turnFrame(fr, deg) {
+    if (!deg || fr.error) return fr;
+    const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    return {
+      ...fr,
+      u: Vec.sub(Vec.mul(fr.u, c), Vec.mul(fr.v, s)),
+      v: Vec.add(Vec.mul(fr.u, s), Vec.mul(fr.v, c))
+    };
+  }
+
+  // { c, u, v, n } of the plane before the offset, or { error }.
+  function computeSliceFrame() {
+    if (!state.atoms.length) return null;
+    const sl = state.slice;
+    if (sl.source === "view") return { c: centroid(state.atoms), ...viewRows() };
+    return turnFrame(planeFrame(), sl.rot);
+  }
+
+  function planeFrame() {
+    const c = centroid(state.atoms);
+    const sl = state.slice;
+    if (sl.source === "fixed" && sl.fixedFrame) return { c, ...sl.fixedFrame };
+    if (sl.source !== "atoms") return { c, ...viewRows() };
+
+    if (sl.atoms.length !== 3) return { error: "Choose three atoms for the plane (type their numbers or use Pick in 3D)." };
+    const A = sl.atoms.map((i) => state.atoms[i]);
+    const missing = sl.atoms.find((i) => !state.atoms[i]);
+    if (missing !== undefined) return { error: `Atom ${missing + 1} doesn't exist in this molecule (${state.atoms.length} atoms).` };
+    const p = A.map((a) => [a.x, a.y, a.z]);
+    let n = Vec.cross(Vec.sub(p[1], p[0]), Vec.sub(p[2], p[0]));
+    if (Vec.norm(n) < 1e-3) return { error: "These three atoms lie on one line — they don't define a plane." };
+    n = Vec.unit(n);
+    const ref = sl.atomsRef || viewRows();
+    if (Vec.dot(n, ref.n) < 0) n = Vec.mul(n, -1); // keep facing the viewer as when chosen
+    let u = Vec.sub(ref.u, Vec.mul(n, Vec.dot(ref.u, n)));
+    if (Vec.norm(u) < 1e-3) u = Vec.sub(p[1], p[0]);
+    u = Vec.unit(u);
+    const v = Vec.cross(n, u);
+    // plane point: the molecule's centre projected onto the plane
+    const cp = Vec.sub(c, Vec.mul(n, Vec.dot(Vec.sub(c, p[0]), n)));
+    return { c: cp, u, v, n };
+  }
+
+  // Redraws the map and the plane in 3D (after a plane/offset/cube change).
+  function updateSlice() {
+    const fr = computeSliceFrame();
+    const err = fr && fr.error && state.slice.source === "atoms" ? fr.error : "";
+    el.slicePlaneMsg.textContent = err;
+    el.slicePlaneMsg.hidden = !err;
+    SliceView.requestRender();
+    updatePlaneIn3D();
+  }
+
+  // At most one plane update per frame (slider / rotation drags).
+  let planeRaf = 0;
+  function schedulePlaneIn3D() {
+    if (planeRaf) return;
+    planeRaf = requestAnimationFrame(() => {
+      planeRaf = 0;
+      updatePlaneIn3D();
+    });
+  }
+
+  function updatePlaneIn3D() {
+    if (!viewerInitialized) return;
+    const show = state.viewMode !== "3d" && state.slice.source !== "view" && state.slice.showPlane && state.atoms.length > 0;
+    let plane = null;
+    if (show) {
+      try { plane = SliceView.planeCorners(); } catch (e) { plane = null; }
+    }
+    Viewer.setSlicePlane(plane);
+  }
+
+  // "1 2 5", "1,2,5", "C1 O2 H5" → [0, 1, 4] (or null)
+  function parseAtomList(text) {
+    const nums = String(text).match(/\d+/g);
+    if (!nums || nums.length !== 3) return null;
+    const idx = nums.map((t) => parseInt(t, 10) - 1);
+    if (new Set(idx).size !== 3 || idx.some((i) => i < 0 || i >= state.atoms.length)) return null;
+    return idx;
+  }
+
+  // ---- Picking three atoms in the 3D view ----
+  function startPick() {
+    if (!viewerInitialized || !state.atoms.length) return;
+    const card = document.getElementById("slice-section");
+    if (card) card.open = true;
+    if (state.viewMode === "2d") setViewMode("both"); // atoms are picked in 3D
+    state.pick.active = true;
+    state.pick.picked = [];
+    updatePickUI();
+    renderMolecule3D();
+  }
+
+  function pickAtom(idx) {
+    const p = state.pick.picked;
+    const at = p.indexOf(idx);
+    if (at >= 0) p.splice(at, 1); else p.push(idx);
+    if (p.length === 3) {
+      state.slice.atoms = p.slice();
+      state.slice.atomsRef = viewRows();
+      state.slice.rot = 0;
+      state.slice.source = "atoms";
+      state.pick.active = false;
+      state.pick.picked = [];
+      updatePickUI();
+      renderMolecule3D();
+      syncSliceControls();
+      updateSlice();
+      return;
+    }
+    updatePickUI();
+    renderMolecule3D();
+  }
+
+  function cancelPick() {
+    if (!state.pick.active) return;
+    state.pick.active = false;
+    state.pick.picked = [];
+    // stays on "3 atoms": the numbers can still be typed in
+    updatePickUI();
+    renderMolecule3D();
+    syncSliceControls();
+    updateSlice();
+  }
+
+  function updatePickUI() {
+    const n = state.pick.picked.length;
+    el.pickBanner.hidden = !state.pick.active;
+    el.pickBannerText.textContent = `Click 3 atoms for the slice plane (${n}/3) · click again to deselect`;
+    el.slicePick.textContent = state.pick.active ? "Cancel" : "Pick in 3D";
+    el.slicePick.classList.toggle("active", state.pick.active);
+  }
+
+  function syncSliceControls() {
+    const sl = state.slice;
+    for (const b of el.sliceSource.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.source === sl.source;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    for (const b of el.sliceAtomFilter.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.filter === sl.atomFilter;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    for (const b of el.sliceFill.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.fill === sl.fill;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    el.sliceFixedRow.hidden = sl.source !== "fixed";
+    el.sliceAtomsRow.hidden = sl.source !== "atoms";
+    if (document.activeElement !== el.sliceAtoms) {
+      el.sliceAtoms.value = sl.atoms.length === 3
+        ? sl.atoms.map((i) => (state.atoms[i] ? `${state.atoms[i].element}${i + 1}` : `${i + 1}`)).join(" ")
+        : "";
+      el.sliceAtoms.classList.remove("invalid");
+    }
+    el.sliceAlign.disabled = sl.source === "view";
+    el.sliceOffset.value = sl.offset;
+    if (sliceFields.offset) sliceFields.offset.set(sl.offset);
+    for (const b of el.sliceDown.querySelectorAll(".seg-opt")) {
+      const on = parseInt(b.dataset.down, 10) === sl.down;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    for (const b of el.sliceDensity.querySelectorAll(".seg-opt")) {
+      const on = parseInt(b.dataset.density, 10) === sl.density;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    el.sliceAtomDist.value = sl.atomDist;
+    if (sliceFields.atomDist) sliceFields.atomDist.set(sl.atomDist);
+    el.sliceNode.checked = sl.nodeLine;
+    el.sliceShowPlane.checked = sl.showPlane;
+    el.sliceScaleBar.checked = sl.showScaleBar;
+    if (!state.slice.source || sl.source !== "atoms") el.slicePlaneMsg.hidden = true;
   }
 
   init();

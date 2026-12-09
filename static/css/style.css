@@ -1014,3 +1014,183 @@ body.is-busy .cube-add { cursor: progress; opacity: 0.7; }
 .modal-foot .res-picker { margin-right: 4px; }
 .modal-foot .res-picker + .res-size { margin-right: auto; }
 .modal-foot .res-size { margin-right: 0; }
+
+/* ---- View mode: 3D, 2D slice, or both side by side ---- */
+.viewer-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+.viewer-body > .viewer-3d { min-width: 0; }
+
+.viewer-2d {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  min-height: 220px;
+  position: relative;
+  background: var(--viewer-bg);
+  overflow: hidden;
+}
+.viewer-body.mode-both .viewer-2d,
+.viewer-body.mode-2d .viewer-2d { display: block; }
+.viewer-body.mode-both .viewer-2d { border-left: 1px solid var(--border); }
+/* 2D only: the 3D viewer stays laid out (exports, Combine and the
+   follow-view plane still need it) but is not shown. */
+.viewer-body.mode-2d .viewer-3d {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.slice-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.slice-canvas.dragging { cursor: grabbing; }
+.slice-canvas.alt-held,
+.slice-canvas.rotating { cursor: alias; }
+
+.slice-info,
+.slice-readout {
+  position: absolute;
+  left: 10px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px var(--viewer-bg), 0 0 3px var(--viewer-bg);
+  max-width: calc(100% - 130px);
+}
+.slice-info { bottom: 8px; }
+/* 2D element legend: like the 3D one, above the contour info line */
+.viewer-legend.slice-legend { bottom: 30px; }
+.slice-readout { top: 8px; font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+
+.slice-msg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(80%, 360px);
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 0.8rem;
+  color: var(--text);
+  text-align: center;
+  pointer-events: none;
+}
+.slice-msg[hidden] { display: none; }
+
+/* Atom picking for "Plane: 3 atoms" */
+.pick-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: var(--accent-2);
+  color: #fff;
+  font-size: 0.8rem;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+.pick-banner[hidden] { display: none; }
+.pick-banner .btn-small { padding: 3px 10px; }
+
+.text-field {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.text-field:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.text-field.invalid { border-color: #c0392b; }
+
+.slice-plane-msg { color: var(--danger); margin: -2px 0 8px; }
+.slice-plane-msg[hidden] { display: none; }
+#slice-section .seg-opt { padding: 4px 7px; }
+#slice-section .control-row .switch + .filter-label { min-width: 0; }
+.combine-side #combine-content { margin-bottom: 10px; }
+.control-row[hidden] { display: none; }
+.seg-opt.active:hover:not(:disabled) { background: var(--accent); color: #fff; }
+
+/* ---- Sidebar: each section is its own collapsible card ---- */
+.sidebar-panel {
+  grid-area: sidebar;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 2px 2px 0;
+}
+.sidebar-panel .control-section {
+  flex-shrink: 0;
+  padding: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.sidebar-panel .control-section:last-child { border-bottom: 1px solid var(--border); }
+.sidebar-panel .control-section > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 10px 14px;
+  cursor: pointer;
+  user-select: none;
+}
+.sidebar-panel .control-section > summary::-webkit-details-marker { display: none; }
+.sidebar-panel .control-section > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  margin-right: 2px;
+}
+.sidebar-panel .control-section[open] > summary::after { transform: rotate(45deg); }
+.sidebar-panel .control-section > summary:hover { color: var(--text); }
+.sidebar-panel .control-section > summary:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
+  border-radius: var(--radius);
+}
+.sidebar-panel .control-section[open] > summary { border-bottom: 1px solid var(--border); }
+.section-body { padding: 12px 14px; }
+.settings-row { flex-wrap: wrap; }
+.toolbar-hint { cursor: help; }
+/* one line; cut with … in narrow panes (full text in the tooltip) */
+.slice-info { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

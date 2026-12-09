@@ -42,6 +42,13 @@
         <ol id="combine-selected" class="combine-list"></ol>
         <ul id="combine-available" class="combine-list combine-available"></ul>
 
+        <p class="control-section-title">Content</p>
+        <div id="combine-content" class="seg" role="radiogroup" aria-label="Content">
+          <button type="button" class="seg-opt" data-content="3d" role="radio">3D</button>
+          <button type="button" class="seg-opt" data-content="2d" role="radio">2D</button>
+          <button type="button" class="seg-opt" data-content="both" role="radio">3D + 2D</button>
+        </div>
+
         <p class="control-section-title">Layout</p>
         <div id="combine-layout" class="seg" role="radiogroup" aria-label="Layout">
           <button type="button" class="seg-opt" data-layout="auto" role="radio">Auto</button>
@@ -59,7 +66,7 @@
           <button type="button" class="seg-opt" data-scale="2" role="radio">2×</button>
           <button type="button" class="seg-opt" data-scale="3" role="radio">3×</button>
         </div>
-        <p class="hint-text">All panels use the current view, sidebar settings and one common crop, so the molecule has the same size and position in each. Legend and axes appear once, on the right. The PNG 1×–4× choice below is the same setting as in the toolbar.</p>
+        <p class="hint-text">Same view, settings and crop in every panel.</p>
       </div>
       <div class="combine-preview-wrap">
         <img id="combine-preview" class="combine-preview" alt="Preview of the combined image" hidden />
@@ -92,6 +99,11 @@
 
   <section class="panel viewer-panel" id="viewer-panel">
     <div class="panel-toolbar" id="viewer-controls-row">
+      <div id="view-mode" class="seg" role="radiogroup" aria-label="View" title="3D view, 2D slice (contour map), or both side by side">
+        <button type="button" class="seg-opt" data-mode="3d" role="radio">3D</button>
+        <button type="button" class="seg-opt" data-mode="both" role="radio">3D + 2D</button>
+        <button type="button" class="seg-opt" data-mode="2d" role="radio">2D</button>
+      </div>
       <button id="reset-view" class="btn-small">Reset view</button>
       <button id="best-view" class="btn-small" title="Align the molecule to its principal axes. Click again for the next of three views: top, front, side.">Best view</button>
       <button id="export-png" class="btn-small">Export PNG</button>
@@ -107,120 +119,207 @@
         <span id="res-size" class="res-size"></span>
       </div>
       <span class="toolbar-divider"></span>
-      <span class="filter-label">Click an atom to toggle its label · Alt + drag rotates in-plane</span>
+      <span class="filter-label toolbar-hint" title="Click an atom to toggle its label. Alt (⌥ Option on a Mac) + drag rotates in the screen plane — in 3D and in the 2D map">Click atom: label · Alt (⌥) + drag: rotate</span>
     </div>
-    <div id="viewer-3d" class="viewer-3d">
-      <div id="viewer-legend" class="viewer-legend"></div>
-      <canvas id="axes-gizmo" class="axes-gizmo" width="108" height="108"></canvas>
-      <div id="iso-spinner" class="iso-spinner" hidden>
-        <div class="iso-spinner-ring"></div>
-        <span>Rebuilding isosurface…</span>
+    <div id="viewer-body" class="viewer-body mode-3d">
+      <div id="viewer-3d" class="viewer-3d">
+        <div id="viewer-legend" class="viewer-legend"></div>
+        <canvas id="axes-gizmo" class="axes-gizmo" width="108" height="108"></canvas>
+        <div id="iso-spinner" class="iso-spinner" hidden>
+          <div class="iso-spinner-ring"></div>
+          <span>Rebuilding isosurface…</span>
+        </div>
+        <div id="pick-banner" class="pick-banner" hidden>
+          <span id="pick-banner-text">Click 3 atoms for the slice plane</span>
+          <button type="button" id="pick-cancel" class="btn-small">Cancel</button>
+        </div>
       </div>
+      <div id="viewer-2d" class="viewer-2d" aria-label="2D slice through the orbital" title="Wheel: zoom · drag: move · Alt (⌥ Option on a Mac) + drag: rotate · double-click: fit"></div>
     </div>
   </section>
 
-  <section class="panel sidebar-panel">
+  <section class="sidebar-panel">
 
-    <div class="control-section">
-      <p class="control-section-title">Orbital isosurface</p>
+    <details class="control-section" data-key="iso" open>
+      <summary class="control-section-title">Orbital isosurface</summary>
+      <div class="section-body">
+        <div class="control-row" title="Log scale. Type a value and press Enter; ↑ / ↓ step, Shift = 10 steps">
+          <label class="filter-label" for="iso-value">Isovalue</label>
+          <input type="range" id="iso-value" min="0" max="100" step="0.5" value="63" />
+          <span id="iso-value-label" class="value-label">0.060</span>
+        </div>
 
-      <div class="control-row">
-        <label class="filter-label" for="iso-value">Isovalue</label>
-        <input type="range" id="iso-value" min="0" max="100" step="0.5" value="63" />
-        <span id="iso-value-label" class="value-label">0.060</span>
-      </div>
+        <div class="control-row">
+          <label class="filter-label" for="iso-opacity">Opacity</label>
+          <input type="range" id="iso-opacity" min="0.1" max="1" step="0.05" value="0.90" />
+          <span id="iso-opacity-label" class="value-label">0.90</span>
+        </div>
 
-      <div class="control-row">
-        <label class="filter-label" for="iso-opacity">Opacity</label>
-        <input type="range" id="iso-opacity" min="0.1" max="1" step="0.05" value="0.90" />
-        <span id="iso-opacity-label" class="value-label">0.90</span>
-      </div>
+        <div class="iso-lobe-row" title="Show / hide and color the positive and negative lobe">
+          <label class="switch"><input type="checkbox" id="iso-show-pos" checked /><span class="switch-slider"></span></label>
+          <span class="filter-label">+</span>
+          <input type="color" id="iso-color-pos" value="#3050f8" />
+          <span class="filter-label" style="margin-left:auto;">−</span>
+          <input type="color" id="iso-color-neg" value="#ff0d0d" />
+          <label class="switch"><input type="checkbox" id="iso-show-neg" checked /><span class="switch-slider"></span></label>
+        </div>
 
-      <div class="iso-lobe-row">
-        <label class="switch"><input type="checkbox" id="iso-show-pos" checked /><span class="switch-slider"></span></label>
-        <span class="filter-label">+</span>
-        <input type="color" id="iso-color-pos" value="#3050f8" />
-        <span class="filter-label" style="margin-left:auto;">−</span>
-        <input type="color" id="iso-color-neg" value="#ff0d0d" />
-        <label class="switch"><input type="checkbox" id="iso-show-neg" checked /><span class="switch-slider"></span></label>
-      </div>
-      <p class="hint-text">Toggle a lobe off to show only the positive or negative phase. The isovalue slider uses a log scale. Every value field on the right can be typed into (Enter to apply, ↑ / ↓ to step, Shift = 10 steps); typed values may go beyond the slider range.</p>
-
-      <div class="control-row">
-        <label class="filter-label" for="iso-hi-res">High-res isosurface</label>
-        <label class="switch"><input type="checkbox" id="iso-hi-res" /><span class="switch-slider"></span></label>
-      </div>
-    </div>
-
-    <div class="control-section">
-      <p class="control-section-title">Molecule</p>
-
-      <div class="control-row">
-        <label class="filter-label" for="bond-tolerance">Bond tol.</label>
-        <input type="range" id="bond-tolerance" min="0" max="30" step="1" value="8" />
-        <span id="bond-tolerance-label" class="value-label">8%</span>
-      </div>
-
-      <div class="control-row">
-        <label class="filter-label" for="bond-radius">Bond radius</label>
-        <input type="range" id="bond-radius" min="0.02" max="0.2" step="0.01" value="0.07" />
-        <span id="bond-radius-label" class="value-label">0.07 Å</span>
-      </div>
-
-      <div class="control-row">
-        <label class="switch"><input type="checkbox" id="legend-toggle" checked /><span class="switch-slider"></span></label>
-        <span class="filter-label">Show legend</span>
-        <button id="clear-labels" class="btn-small" style="margin-left:auto;">Clear labels</button>
-      </div>
-
-      <div class="control-row">
-        <span class="filter-label">Legend size</span>
-        <div id="legend-size" class="seg" role="radiogroup" aria-label="Legend size" title="Size of the element legend, on screen and in exported images">
-          <button type="button" class="seg-opt" data-scale="1" role="radio">1×</button>
-          <button type="button" class="seg-opt" data-scale="1.5" role="radio">1.5×</button>
-          <button type="button" class="seg-opt" data-scale="2" role="radio">2×</button>
-          <button type="button" class="seg-opt" data-scale="3" role="radio">3×</button>
+        <div class="control-row" title="Smoother surface from a finer, interpolated grid (built once per cube)">
+          <label class="filter-label" for="iso-hi-res">High-res</label>
+          <label class="switch"><input type="checkbox" id="iso-hi-res" /><span class="switch-slider"></span></label>
         </div>
       </div>
-    </div>
+    </details>
 
-    <div class="control-section">
-      <p class="control-section-title">View</p>
+    <details class="control-section" id="slice-section" data-key="slice" open>
+      <summary class="control-section-title">Slice (2D map)</summary>
+      <div class="section-body">
+        <div class="control-row">
+          <span class="filter-label">Plane</span>
+          <div id="slice-source" class="seg" role="radiogroup" aria-label="Slice plane">
+            <button type="button" class="seg-opt" data-source="view" role="radio" title="Parallel to the screen through the molecule's centre; follows the 3D view (align first, e.g. Best view)">Follow view</button>
+            <button type="button" class="seg-opt" data-source="fixed" role="radio" title="Keep the plane of the current view, even when the 3D view is rotated">Fixed</button>
+            <button type="button" class="seg-opt" data-source="atoms" role="radio" title="Plane through three atoms (numbers as in the atom labels)">3 atoms</button>
+          </div>
+        </div>
+        <div class="control-row" id="slice-fixed-row" hidden>
+          <span class="filter-label"></span>
+          <button type="button" id="slice-capture" class="btn-small">Set from current view</button>
+        </div>
+        <div class="control-row" id="slice-atoms-row" hidden>
+          <label class="filter-label" for="slice-atoms">Atoms</label>
+          <input type="text" id="slice-atoms" class="text-field" placeholder="e.g. 1 2 5" autocomplete="off" spellcheck="false" />
+          <button type="button" id="slice-pick" class="btn-small" title="Click three atoms in the 3D view">Pick in 3D</button>
+        </div>
+        <p id="slice-plane-msg" class="hint-text slice-plane-msg" hidden></p>
 
+        <div class="control-row" title="Moves the plane along its normal. π orbitals are zero in the molecular plane — try ±0.5–1 Å">
+          <label class="filter-label" for="slice-offset">Offset</label>
+          <input type="range" id="slice-offset" min="-3" max="3" step="0.05" value="0" />
+          <span id="slice-offset-label" class="value-label" aria-label="Plane offset in Å"></span>
+        </div>
 
-      <div class="control-row">
-        <label class="switch"><input type="checkbox" id="axes-toggle" /><span class="switch-slider"></span></label>
-        <span class="filter-label">Show axes</span>
+        <div class="control-row" title="Lowest contour = isovalue divided by this — sets how large the drawn regions are">
+          <span class="filter-label">Down to</span>
+          <div id="slice-down" class="seg" role="radiogroup" aria-label="Lowest contour level">
+            <button type="button" class="seg-opt" data-down="1" role="radio" title="No lines below the isovalue">÷1</button>
+            <button type="button" class="seg-opt" data-down="2" role="radio">÷2</button>
+            <button type="button" class="seg-opt" data-down="4" role="radio">÷4</button>
+            <button type="button" class="seg-opt" data-down="8" role="radio">÷8</button>
+            <button type="button" class="seg-opt" data-down="16" role="radio">÷16</button>
+            <button type="button" class="seg-opt" data-down="32" role="radio">÷32</button>
+          </div>
+        </div>
+
+        <div class="control-row" title="Contour lines per halving of the value — more lines, same region (isovalue bold, negative dashed)">
+          <span class="filter-label">Density</span>
+          <div id="slice-density" class="seg" role="radiogroup" aria-label="Lines per halving">
+            <button type="button" class="seg-opt" data-density="1" role="radio">1</button>
+            <button type="button" class="seg-opt" data-density="2" role="radio">2</button>
+            <button type="button" class="seg-opt" data-density="3" role="radio">3</button>
+            <button type="button" class="seg-opt" data-density="4" role="radio">4</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <span class="filter-label">Fill</span>
+          <div id="slice-fill" class="seg" role="radiogroup" aria-label="Fill">
+            <button type="button" class="seg-opt" data-fill="off" role="radio">Off</button>
+            <button type="button" class="seg-opt" data-fill="bands" role="radio" title="Bands down to the lowest line">Bands</button>
+            <button type="button" class="seg-opt" data-fill="iso" role="radio" title="Fill only inside the isovalue line — the filled areas match the 3D lobes">From iso</button>
+            <button type="button" class="seg-opt" data-fill="smooth" role="radio">Smooth</button>
+          </div>
+        </div>
+
+        <div class="control-row" title="Show atoms up to this distance from the plane">
+          <label class="filter-label" for="slice-atom-dist">Atoms within</label>
+          <input type="range" id="slice-atom-dist" min="0" max="3" step="0.05" value="1" />
+          <span id="slice-atom-dist-label" class="value-label" aria-label="Show atoms up to this distance from the plane, in Å"></span>
+        </div>
+
+        <div class="control-row">
+          <span class="filter-label">Show atoms</span>
+          <div id="slice-atom-filter" class="seg" role="radiogroup" aria-label="Which atoms the map shows">
+            <button type="button" class="seg-opt" data-filter="all" role="radio" title="All atoms near the plane">All</button>
+            <button type="button" class="seg-opt" data-filter="outer" role="radio" title="Only atoms inside the outermost contour line">Outer line</button>
+            <button type="button" class="seg-opt" data-filter="iso" role="radio" title="Only atoms inside the bold isovalue line">Isovalue</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <label class="switch"><input type="checkbox" id="slice-node" checked /><span class="switch-slider"></span></label>
+          <span class="filter-label">Node line</span>
+          <label class="switch" style="margin-left:auto;"><input type="checkbox" id="slice-scale-bar" /><span class="switch-slider"></span></label>
+          <span class="filter-label">Scale bar</span>
+        </div>
+
+        <div class="control-row">
+          <label class="switch" title="Semi-transparent plane in 3D (Fixed and 3 atoms)"><input type="checkbox" id="slice-show-plane" checked /><span class="switch-slider"></span></label>
+          <span class="filter-label">Plane in 3D</span>
+          <button type="button" id="slice-align" class="btn-small" style="margin-left:auto;" title="Turn the 3D view so you look straight at the slice plane">Look at plane</button>
+        </div>
       </div>
-      <p class="hint-text">Overlays a small X/Y/Z axis indicator (red/green/blue) that rotates with the molecule, matching the x/y/z axes of the loaded cube file.</p>
-    </div>
+    </details>
 
-    <div class="control-section" id="elements-section">
-      <p class="control-section-title">Elements</p>
+    <details class="control-section" data-key="molecule" open>
+      <summary class="control-section-title">Molecule</summary>
+      <div class="section-body">
+        <div class="control-row">
+          <label class="filter-label" for="bond-tolerance">Bond tol.</label>
+          <input type="range" id="bond-tolerance" min="0" max="30" step="1" value="8" />
+          <span id="bond-tolerance-label" class="value-label">8%</span>
+        </div>
 
-      <div class="control-row">
-        <label class="switch"><input type="checkbox" id="keep-hetero-h" /><span class="switch-slider"></span></label>
-        <span class="filter-label">Keep H on heteroatoms</span>
-      </div>
-      <p class="hint-text">When H is hidden below, H atoms bonded to a non-carbon atom (N–H, O–H, metal–H, …) stay visible anyway.</p>
+        <div class="control-row">
+          <label class="filter-label" for="bond-radius">Bond radius</label>
+          <input type="range" id="bond-radius" min="0.02" max="0.2" step="0.01" value="0.07" />
+          <span id="bond-radius-label" class="value-label">0.07 Å</span>
+        </div>
 
-      <div class="element-list" id="element-list">
-        <p class="no-file-hint">Load a file to adjust per-element radius and color.</p>
-      </div>
-    </div>
+        <div class="control-row">
+          <label class="switch"><input type="checkbox" id="legend-toggle" checked /><span class="switch-slider"></span></label>
+          <span class="filter-label">Legend</span>
+          <div id="legend-size" class="seg" style="margin-left:auto;" role="radiogroup" aria-label="Legend size" title="Legend size, on screen and in exported images">
+            <button type="button" class="seg-opt" data-scale="1" role="radio">1×</button>
+            <button type="button" class="seg-opt" data-scale="1.5" role="radio">1.5×</button>
+            <button type="button" class="seg-opt" data-scale="2" role="radio">2×</button>
+            <button type="button" class="seg-opt" data-scale="3" role="radio">3×</button>
+          </div>
+        </div>
 
-    <div class="control-section">
-      <p class="control-section-title">Settings</p>
-      <div class="control-row">
-        <button id="save-settings" class="btn-small">Save settings…</button>
-        <button id="load-settings" class="btn-small">Load settings…</button>
-        <input type="file" id="settings-file-input" accept=".json" hidden />
+        <div class="control-row">
+          <label class="switch" title="Small X/Y/Z indicator matching the cube file's axes"><input type="checkbox" id="axes-toggle" /><span class="switch-slider"></span></label>
+          <span class="filter-label">Axes</span>
+          <button id="clear-labels" class="btn-small" style="margin-left:auto;">Clear labels</button>
+        </div>
       </div>
-      <div class="control-row">
-        <button id="reset-settings" class="btn-small">Reset to default</button>
+    </details>
+
+    <details class="control-section" id="elements-section" data-key="elements" open>
+      <summary class="control-section-title">Elements</summary>
+      <div class="section-body">
+        <div class="control-row" title="When H is hidden, H atoms bonded to N, O, metals … stay visible">
+          <label class="switch"><input type="checkbox" id="keep-hetero-h" /><span class="switch-slider"></span></label>
+          <span class="filter-label">Keep H on heteroatoms</span>
+        </div>
+
+        <div class="element-list" id="element-list">
+          <p class="no-file-hint">Load a file to adjust per-element radius and color.</p>
+        </div>
       </div>
-      <p class="hint-text">Saves/loads the isosurface, molecule, and element controls above as a JSON file.</p>
-    </div>
+    </details>
+
+    <details class="control-section" data-key="settings" open>
+      <summary class="control-section-title">Settings</summary>
+      <div class="section-body">
+        <div class="control-row settings-row" title="Sidebar settings as a JSON file">
+          <button id="save-settings" class="btn-small">Save…</button>
+          <button id="load-settings" class="btn-small">Load…</button>
+          <button id="reset-settings" class="btn-small">Reset</button>
+          <input type="file" id="settings-file-input" accept=".json" hidden />
+        </div>
+      </div>
+    </details>
 
   </section>
 
@@ -231,6 +330,8 @@
 <script src="static/js/cube-import.js"></script>
 <script src="static/js/cube-supersample.js"></script>
 <script src="static/js/iso-mesh.js"></script>
+<script src="static/js/slice.js"></script>
+<script src="static/js/slice-view.js"></script>
 <script src="static/js/viewer.js"></script>
 <script src="static/js/ui.js"></script>
 <script src="static/js/zip-store.js"></script>
