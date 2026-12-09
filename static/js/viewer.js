@@ -674,7 +674,7 @@ window.MOVIEWER_VIEWER = (() => {
   }
 
   async function composeGrid(panels, {
-    cols, rows, letters = false, scale = 1, legendElements = [], axesQuat = null, dpi = 100, maxDim = 8192
+    cols, rows, letters = false, labelScale = 1, scale = 1, legendElements = [], axesQuat = null, dpi = 100, maxDim = 8192
   }) {
     const imgs = await Promise.all(panels.map((p) => loadImage(p.dataUrl)));
     const W = Math.max(...imgs.map((i) => i.width));
@@ -700,7 +700,9 @@ window.MOVIEWER_VIEWER = (() => {
     const margin = Math.round(12 * s);
     const gap = Math.round(16 * s);
     const hasLabels = panels.some((p) => p.label) || letters;
-    const fontSize = Math.round(15 * s);
+    // labelScale is relative (1x = default), so it looks the same at every
+    // PNG resolution — the whole image, text included, scales with `s`.
+    const fontSize = Math.round(15 * s * labelScale);
     const labelH = hasLabels ? Math.round(fontSize * 1.9) : 0;
 
     // Right-hand column: axes indicator on top, legend at the bottom.

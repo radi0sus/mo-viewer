@@ -108,6 +108,7 @@
     combineCount: document.getElementById("combine-count"),
     combineLayout: document.getElementById("combine-layout"),
     combineLetters: document.getElementById("combine-letters"),
+    combineLabelSize: document.getElementById("combine-labelsize"),
     combinePreview: document.getElementById("combine-preview"),
     combineStatus: document.getElementById("combine-status"),
     combineSize: document.getElementById("combine-size"),
@@ -929,6 +930,7 @@
     order: [],            // selected cube ids, in panel order
     labels: new Map(),    // id → panel label (default: file name)
     layout: "auto",       // auto | row | column | grid
+    labelScale: 1,        // panel label size relative to default (1–3)
     cache: new Map(),     // id → preview render (1x), valid while open
     rendering: false,
     queued: false,
@@ -976,6 +978,21 @@
       scheduleCombineCompose();
     });
     el.combineLetters.addEventListener("change", () => scheduleCombineCompose());
+
+    // Label size: relative to the default, so it looks the same at any
+    // PNG resolution. Remembered in this browser.
+    try {
+      const saved = parseFloat(localStorage.getItem("moviewer.labelScale"));
+      if ([1, 1.5, 2, 3].includes(saved)) combine.labelScale = saved;
+    } catch (e) { /* storage unavailable */ }
+    el.combineLabelSize.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b) return;
+      combine.labelScale = parseFloat(b.dataset.scale);
+      try { localStorage.setItem("moviewer.labelScale", String(combine.labelScale)); } catch (err) { /* ignore */ }
+      updateCombineControls();
+      scheduleCombineCompose();
+    });
     el.combineCopy.addEventListener("click", copyCombined);
     el.combineSave.addEventListener("click", saveCombined);
   }
@@ -1104,6 +1121,11 @@
       b.setAttribute("aria-checked", on ? "true" : "false");
       b.disabled = b.dataset.layout === "grid" && n !== 4;
     }
+    for (const b of el.combineLabelSize.querySelectorAll(".seg-opt")) {
+      const on = parseFloat(b.dataset.scale) === combine.labelScale;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
     const ok = n >= 2 && !combine.rendering;
     el.combineCopy.disabled = !ok;
     el.combineSave.disabled = !ok;
@@ -1149,6 +1171,7 @@
         cols,
         rows,
         letters: el.combineLetters.checked,
+        labelScale: combine.labelScale,
         scale: Math.min(...raws.map((r) => r.effScale)) || scale,
         legendElements,
         axesQuat: raws[0].axesQuat,

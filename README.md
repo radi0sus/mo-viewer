@@ -91,7 +91,9 @@ any static file server.
 - **Combine…** (shown once two or more cubes are loaded) — puts 2–4 cubes
   into one image. In the dialog: pick the cubes (max. 4), order them with
   ↑ / ↓, edit each panel's label (default: file name), optionally add
-  letters (a)–(d), and choose the layout: Auto (2–3 in a row, 4 as 2 × 2),
+  letters (a)–(d), set the label size (1×, 1.5×, 2×, 3× of the default —
+  relative, so it looks the same at every PNG resolution; remembered in the
+  browser), and choose the layout: Auto (2–3 in a row, 4 as 2 × 2),
   Row, Column or 2 × 2. All panels use the current view and sidebar
   settings and ONE common crop, so the molecule has the same size and
   position in every panel; legend and axes indicator appear once, on the

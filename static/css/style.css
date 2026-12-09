@@ -1007,3 +1007,5 @@ body.is-busy .cube-add { cursor: progress; opacity: 0.7; }
   .modal-body { grid-template-columns: 1fr; }
   .combine-preview-wrap { min-height: 220px; }
 }
+.combine-check + .control-section-title { margin-top: 14px; }
+.combine-side .seg + .hint-text { margin-top: 12px; }
