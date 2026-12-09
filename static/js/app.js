@@ -60,6 +60,8 @@
     // the render code keeps working on "the current file" unchanged.
     cubes: [],
     activeId: null,
+    busy: false, // true while "Save all PNGs" runs
+    pngScale: 3, // PNG export/copy resolution factor (1–4)
     atoms: [],
     rawCubeText: null,
     // Cache for the optional "High-resolution isosurface" feature (see
@@ -94,8 +96,25 @@
     emptyState: document.getElementById("empty-state"),
     appMain: document.getElementById("app-main"),
     resetViewBtn: document.getElementById("reset-view"),
+    bestViewBtn: document.getElementById("best-view"),
     exportPngBtn: document.getElementById("export-png"),
     copyPngBtn: document.getElementById("copy-png"),
+    saveAllPngBtn: document.getElementById("save-all-png"),
+    combineOpenBtn: document.getElementById("combine-open"),
+    combineDialog: document.getElementById("combine-dialog"),
+    combineClose: document.getElementById("combine-close"),
+    combineSelected: document.getElementById("combine-selected"),
+    combineAvailable: document.getElementById("combine-available"),
+    combineCount: document.getElementById("combine-count"),
+    combineLayout: document.getElementById("combine-layout"),
+    combineLetters: document.getElementById("combine-letters"),
+    combinePreview: document.getElementById("combine-preview"),
+    combineStatus: document.getElementById("combine-status"),
+    combineSize: document.getElementById("combine-size"),
+    combineCopy: document.getElementById("combine-copy"),
+    combineSave: document.getElementById("combine-save"),
+    resOpts: document.querySelectorAll(".res-opt"),
+    resSize: document.getElementById("res-size"),
 
     isoValue: document.getElementById("iso-value"),
     isoValueLabel: document.getElementById("iso-value-label"),
@@ -127,6 +146,9 @@
 
   let viewerInitialized = false;
   let nextCubeId = 1;
+  // Editable number fields next to the sliders (see UI.numberField);
+  // created in init().
+  const fields = {};
   let moleculeDebounceHandle = null;
 
   function init() {
@@ -187,27 +209,98 @@
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const t = e.target;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (state.cubes.length < 2) return;
+      if (state.cubes.length < 2 || !el.combineDialog.hidden) return;
       e.preventDefault();
       stepCube(e.key === "ArrowRight" ? 1 : -1);
     });
 
-    el.resetViewBtn.addEventListener("click", () => Viewer.resetView());
+    // Reset view: back to the cube file's axes (x right, y up), re-centred.
+    el.resetViewBtn.addEventListener("click", () => {
+      Viewer.resetView();
+      updateBestViewLabel();
+    });
+
+    // Best view: principal-axes orientation; repeated clicks cycle
+    // top → front → side. The button shows which one is active until the
+    // molecule is rotated by hand.
+    el.bestViewBtn.addEventListener("click", () => {
+      if (!viewerInitialized) return;
+      const res = Viewer.bestView();
+      if (res) updateBestViewLabel(res);
+    });
+    Viewer.onViewAnglesChange(() => updateBestViewLabel());
 
     // Isovalue/opacity/color changes only touch renderIso3D() — never
     // renderMolecule3D(). Each call is a marching-cubes rebuild over
     // the full cube grid, not free for larger grids — so no rebuild
     // happens while dragging at all, only once you let go ("change").
     // "input" just updates the live label text, which is free.
+    // Number fields: typing a value (Enter / leaving the field / ↑ ↓)
+    // sets it exactly — the slider just follows as closely as it can.
+    // Typed values may go beyond the slider's range.
+    fields.isoValue = UI.numberField(el.isoValueLabel, {
+      format: UI.formatIso,
+      min: 1e-6,
+      max: 10,
+      // ↑/↓ steps ~12 % (log scale, like the slider), kept to 2 sig. digits.
+      step: (v, dir) => {
+        let next = Number((v * Math.pow(10, dir * 0.05)).toPrecision(2));
+        if (next === v) next = Number((v + dir * Math.pow(10, Math.floor(Math.log10(v)) - 1)).toPrecision(2));
+        return next;
+      },
+      onCommit: (v) => {
+        state.iso.isovalue = v;
+        el.isoValue.value = UI.isoValueToSlider(v);
+        renderIso3D();
+      }
+    });
+    fields.isoOpacity = UI.numberField(el.isoOpacityLabel, {
+      format: (v) => v.toFixed(2),
+      min: 0.05,
+      max: 1,
+      step: UI.linearStep(0.05, 2),
+      onCommit: (v) => {
+        state.iso.opacity = v;
+        el.isoOpacity.value = v;
+        renderIso3D();
+      }
+    });
+    fields.bondTolerance = UI.numberField(el.bondToleranceLabel, {
+      unit: "%",
+      format: (v) => String(Math.round(v)),
+      min: 0,
+      max: 100,
+      step: UI.linearStep(1, 0),
+      onCommit: (v) => {
+        const pct = Math.round(v);
+        state.bondTolerancePct = pct;
+        el.bondTolerance.value = pct;
+        Viewer.setBondTolerance(pct);
+        renderMolecule3D();
+      }
+    });
+    fields.bondRadius = UI.numberField(el.bondRadiusLabel, {
+      unit: "Å",
+      format: (v) => v.toFixed(2),
+      min: 0.01,
+      max: 0.5,
+      step: UI.linearStep(0.01, 2),
+      onCommit: (v) => {
+        state.bondRadius = v;
+        el.bondRadius.value = v;
+        renderMolecule3D();
+      }
+    });
+
     el.isoValue.addEventListener("input", () => {
       state.iso.isovalue = UI.isoSliderToValue(parseInt(el.isoValue.value, 10));
-      el.isoValueLabel.textContent = UI.formatIso(state.iso.isovalue);
+      fields.isoValue.set(state.iso.isovalue);
     });
     el.isoValue.addEventListener("change", () => renderIso3D());
 
     el.isoOpacity.addEventListener("input", () => {
       state.iso.opacity = parseFloat(el.isoOpacity.value);
-      el.isoOpacityLabel.textContent = state.iso.opacity.toFixed(2);
+      fields.isoOpacity.set(state.iso.opacity);
     });
     el.isoOpacity.addEventListener("change", () => renderIso3D());
 
@@ -248,14 +341,14 @@
     el.bondTolerance.addEventListener("input", () => {
       const pct = parseInt(el.bondTolerance.value, 10);
       state.bondTolerancePct = pct;
-      el.bondToleranceLabel.textContent = `${pct}%`;
+      fields.bondTolerance.set(pct);
       Viewer.setBondTolerance(pct);
       renderMolecule3D();
     });
 
     el.bondRadius.addEventListener("input", () => {
       state.bondRadius = parseFloat(el.bondRadius.value);
-      el.bondRadiusLabel.textContent = `${state.bondRadius.toFixed(2)} Å`;
+      fields.bondRadius.set(state.bondRadius);
       debouncedRenderMolecule3D();
     });
 
@@ -281,6 +374,23 @@
 
     el.exportPngBtn.addEventListener("click", () => exportPNG());
     el.copyPngBtn.addEventListener("click", () => copyPNG());
+    el.saveAllPngBtn.addEventListener("click", () => saveAllPNGs());
+    bindCombineDialog();
+
+    // PNG resolution (1x–4x of the on-screen viewer size), used by
+    // Export PNG, Copy PNG and Save all PNGs. Remembered in this browser.
+    try {
+      const saved = parseInt(localStorage.getItem("moviewer.pngScale"), 10);
+      if ([1, 2, 3, 4].includes(saved)) state.pngScale = saved;
+    } catch (e) { /* storage unavailable — keep default */ }
+    el.resOpts.forEach((b) => {
+      b.addEventListener("click", () => {
+        state.pngScale = parseInt(b.dataset.scale, 10);
+        try { localStorage.setItem("moviewer.pngScale", String(state.pngScale)); } catch (e) { /* ignore */ }
+        updateResPicker();
+      });
+    });
+    updateResPicker();
 
     el.saveSettingsBtn.addEventListener("click", () => saveSettingsToFile());
     el.loadSettingsBtn.addEventListener("click", () => el.settingsFileInput.click());
@@ -291,15 +401,22 @@
     });
     el.resetSettingsBtn.addEventListener("click", () => resetSettings());
 
-    window.addEventListener("resize", () => Viewer.resize());
+    window.addEventListener("resize", () => {
+      Viewer.resize();
+      updateResPicker();
+    });
 
     const darkModeQuery = window.matchMedia("(prefers-color-scheme: dark)");
     darkModeQuery.addEventListener("change", () => {
       if (viewerInitialized) Viewer.updateBackgroundColor();
     });
 
-    el.isoValueLabel.textContent = UI.formatIso(state.iso.isovalue);
-    el.isoOpacityLabel.textContent = state.iso.opacity.toFixed(2);
+    // Initial values for all number fields (the bond readouts used to be
+    // hard-coded in the HTML; the editable fields start empty).
+    fields.isoValue.set(state.iso.isovalue);
+    fields.isoOpacity.set(state.iso.opacity);
+    fields.bondTolerance.set(state.bondTolerancePct);
+    fields.bondRadius.set(state.bondRadius);
   }
 
   function setDropOverlay(visible) {
@@ -357,7 +474,8 @@
     }
 
     renderCubeTabs();
-    if (firstId !== null) activateCube(firstId);
+    // While "Save all PNGs" is running, new files are only added as tabs.
+    if (firstId !== null && !state.busy) activateCube(firstId);
 
     if (errors.length) {
       alert(
@@ -371,23 +489,30 @@
     return state.cubes.find((c) => c.id === state.activeId) || null;
   }
 
-  // Same atoms in the same places → it's another orbital of the same
-  // molecule, so the camera can stay where it is.
+  // Same molecule → the camera (rotation, zoom, panning) is kept when
+  // switching tabs, so orbitals can be compared 1:1. "Same" = same
+  // elements in the same order and an RMS deviation of the positions of
+  // at most 0.3 Å. (It used to require every atom to match within
+  // 0.001 Å; cubes of the same molecule that differ by rounding or a
+  // slightly different geometry then reset the zoom on every switch.)
+  const SAME_GEOMETRY_RMSD = 0.3;
   function sameGeometry(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
+    if (!a || !b || a.length === 0 || a.length !== b.length) return false;
+    let sum = 0;
     for (let i = 0; i < a.length; i++) {
       if (a[i].element !== b[i].element) return false;
-      if (Math.abs(a[i].x - b[i].x) > 1e-3 || Math.abs(a[i].y - b[i].y) > 1e-3 || Math.abs(a[i].z - b[i].z) > 1e-3) return false;
+      const dx = a[i].x - b[i].x, dy = a[i].y - b[i].y, dz = a[i].z - b[i].z;
+      sum += dx * dx + dy * dy + dz * dz;
     }
-    return true;
+    return Math.sqrt(sum / a.length) <= SAME_GEOMETRY_RMSD;
   }
 
   function activateCube(id) {
     const cube = state.cubes.find((c) => c.id === id);
-    if (!cube) return;
+    if (!cube) return Promise.resolve();
     if (state.activeId === id && state.rawCubeText === cube.raw) {
       updateTabSelection();
-      return;
+      return Promise.resolve();
     }
 
     const keepView = viewerInitialized && sameGeometry(state.atoms, cube.atoms);
@@ -413,15 +538,19 @@
     buildElementPanel(elements);
 
     renderMolecule3D();
-    renderIso3D();
+    const isoDone = renderIso3D();
     updateTabSelection();
+    updateBestViewLabel();
+
 
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => Viewer.resize());
+      requestAnimationFrame(() => { Viewer.resize(); updateResPicker(); });
     });
+    return isoDone;
   }
 
   function stepCube(delta) {
+    if (state.busy) return;
     const n = state.cubes.length;
     if (n === 0) return;
     const idx = state.cubes.findIndex((c) => c.id === state.activeId);
@@ -457,6 +586,8 @@
 
   function renderCubeTabs() {
     el.cubeBar.hidden = state.cubes.length === 0;
+    el.saveAllPngBtn.hidden = state.cubes.length < 2;
+    el.combineOpenBtn.hidden = state.cubes.length < 2;
     el.cubeTabs.innerHTML = "";
 
     for (const cube of state.cubes) {
@@ -483,15 +614,16 @@
       tab.addEventListener("click", (e) => {
         if (e.target === close) {
           e.stopPropagation();
-          closeCube(cube.id);
-        } else {
+          if (!state.busy) closeCube(cube.id);
+        } else if (!state.busy) {
           activateCube(cube.id);
         }
       });
       tab.addEventListener("auxclick", (e) => {
-        if (e.button === 1) { e.preventDefault(); closeCube(cube.id); }
+        if (e.button === 1 && !state.busy) { e.preventDefault(); closeCube(cube.id); }
       });
       tab.addEventListener("keydown", (e) => {
+        if (state.busy) return;
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activateCube(cube.id); }
         if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); closeCube(cube.id); }
       });
@@ -552,15 +684,17 @@
   // while dragging. An isosurface rebuild is a full marching-cubes
   // pass over the whole cube grid, so this way dragging the isovalue
   // or opacity slider costs nothing at all until you let go.
+  // Returns a promise that resolves once the surface is on screen
+  // (used by "Save all PNGs" to wait for each cube).
   function renderIso3D() {
-    if (!viewerInitialized || !state.rawCubeText) return;
+    if (!viewerInitialized || !state.rawCubeText) return Promise.resolve();
 
     // Already built for this cube with exactly these settings (e.g. when
     // switching back to a tab) → just show the cached surfaces, no
     // spinner, no rebuild.
     if (Viewer.hasCachedIso(state.activeId, state.iso, state.hiRes)) {
       Viewer.renderIso(state.iso, null, state.activeId, state.hiRes);
-      return;
+      return Promise.resolve();
     }
 
     // addVolumetricData()/addIsosurface() run marching cubes
@@ -570,11 +704,17 @@
     // rAF: browser is about to paint; second rAF: that paint already
     // happened) before the heavy, blocking call runs.
     showIsoSpinner();
-    requestAnimationFrame(() => {
+    return new Promise((resolve) => {
       requestAnimationFrame(() => {
-        const hiResVolume = getHiResVolume();
-        Viewer.renderIso(state.iso, hiResVolume, state.activeId, state.hiRes && !!hiResVolume);
-        hideIsoSpinner();
+        requestAnimationFrame(() => {
+          try {
+            const hiResVolume = getHiResVolume();
+            Viewer.renderIso(state.iso, hiResVolume, state.activeId, state.hiRes && !!hiResVolume);
+          } finally {
+            hideIsoSpinner();
+            resolve();
+          }
+        });
       });
     });
   }
@@ -615,15 +755,58 @@
   }
 
   // ---- PNG export ----
+  const BEST_VIEW_LABELS = ["top", "front", "side"];
+
+  function updateBestViewLabel(active) {
+    if (active) {
+      el.bestViewBtn.textContent = `Best view: ${BEST_VIEW_LABELS[active.index]} ${active.index + 1}/3`;
+      el.bestViewBtn.classList.add("active");
+    } else if (!Viewer.isAtBestView()) {
+      el.bestViewBtn.textContent = "Best view";
+      el.bestViewBtn.classList.remove("active");
+    }
+  }
+
+  // "_iso0.06" — appended to every exported PNG/ZIP name. The isovalue
+  // is a global sidebar setting, so one value describes every image.
+  function isoTag() {
+    return `_iso${UI.formatIso(state.iso.isovalue)}`;
+  }
+
+  // Export options for the chosen factor. dpi scales with it (100 dpi per
+  // 1x, so 3x = 300 dpi as before): the printed size stays the same,
+  // higher factors just make it sharper.
+  function pngOptions() {
+    return { scale: state.pngScale, dpi: 100 * state.pngScale };
+  }
+
+  function updateResPicker() {
+    el.resOpts.forEach((b) => {
+      const on = parseInt(b.dataset.scale, 10) === state.pngScale;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    const size = viewerInitialized ? Viewer.exportSize(state.pngScale) : null;
+    if (size) {
+      el.resSize.textContent = `≤ ${size.width} × ${size.height} px`;
+      el.resSize.title = (size.limited
+        ? "Limited by your graphics card's maximum render size. "
+        : "") + "Maximum size before the image is cropped to the molecule; the saved PNG is usually smaller. " + `${100 * state.pngScale} dpi.`;
+    } else {
+      el.resSize.textContent = "";
+      el.resSize.title = "";
+    }
+  }
+
   function exportPNG() {
     if (!viewerInitialized) return;
     const originalLabel = el.exportPngBtn.textContent;
     el.exportPngBtn.disabled = true;
     el.exportPngBtn.textContent = "Rendering…";
 
-    Viewer.exportPNG({ scale: 3, dpi: 300 })
+    Viewer.exportPNG(pngOptions())
       .then((dataUrl) => {
-        downloadDataUrl(dataUrl, `${state.fileBaseName}.png`);
+        downloadDataUrl(dataUrl, `${state.fileBaseName}${isoTag()}.png`);
       })
       .catch((err) => {
         alert("Could not export PNG:\n" + err.message);
@@ -650,7 +833,7 @@
     btn.disabled = true;
     btn.textContent = "Rendering…";
 
-    const blobPromise = Viewer.exportPNG({ scale: 3, dpi: 300 })
+    const blobPromise = Viewer.exportPNG(pngOptions())
       .then((dataUrl) => fetch(dataUrl))
       .then((res) => res.blob());
 
@@ -666,6 +849,421 @@
       })
       .finally(() => {
         btn.disabled = false;
+      });
+  }
+
+  // Exports every loaded cube as a PNG — same view (camera kept for cubes
+  // of the same molecule), same sidebar settings, same export pipeline
+  // as "Export PNG" — and downloads them together as one ZIP, so the
+  // browser doesn't ask about multiple downloads.
+  //
+  // Cubes whose isosurface hasn't been built yet (never shown, or shown
+  // with other settings) are simply built on the way, so they take a bit
+  // longer; nothing is skipped. At the end the previously active cube is
+  // shown again.
+  async function saveAllPNGs() {
+    if (!viewerInitialized || state.busy || state.cubes.length === 0) return;
+
+    const btn = el.saveAllPngBtn;
+    const originalLabel = btn.textContent;
+    const exportBtns = [el.exportPngBtn, el.copyPngBtn, btn];
+    const startId = state.activeId;
+    const queue = [...state.cubes];
+    const files = [];
+    const usedNames = new Set();
+    const failed = [];
+
+    state.busy = true;
+    document.body.classList.add("is-busy");
+    exportBtns.forEach((b) => { b.disabled = true; });
+
+    try {
+      for (let i = 0; i < queue.length; i++) {
+        const cube = queue[i];
+        if (!state.cubes.includes(cube)) continue;
+        btn.textContent = `Rendering ${i + 1}/${queue.length}…`;
+        try {
+          await activateCube(cube.id);
+          const dataUrl = await Viewer.exportPNG(pngOptions());
+
+          const tag = isoTag();
+          let name = `${cube.baseName}${tag}.png`;
+          for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = `${cube.baseName}_${n}${tag}.png`;
+          usedNames.add(name.toLowerCase());
+
+          files.push({ name, data: ZipStore.dataUrlToBytes(dataUrl) });
+        } catch (err) {
+          failed.push(`${cube.name}: ${err.message}`);
+        }
+      }
+
+      if (files.length) {
+        btn.textContent = "Packing ZIP…";
+        const zip = ZipStore.build(files);
+        const zipName = files.length === 1 ? files[0].name.replace(/\.png$/, "") : `mo-viewer-images${isoTag()}`;
+        downloadBlob(zip, `${zipName}.zip`);
+      }
+      if (failed.length) {
+        alert("Some images could not be exported:\n" + failed.join("\n"));
+      }
+    } finally {
+      if (state.cubes.some((c) => c.id === startId)) await activateCube(startId);
+      state.busy = false;
+      document.body.classList.remove("is-busy");
+      exportBtns.forEach((b) => { b.disabled = false; });
+      btn.textContent = originalLabel;
+    }
+  }
+
+  // ================= Combine (2–4 cubes in one image) =================
+  //
+  // A modal dialog: pick 2–4 loaded cubes, order them, edit their panel
+  // labels, choose a layout; the preview is rendered at 1x, Copy/Save
+  // render again at the PNG 1x–4x setting. Each panel is rendered by
+  // briefly activating its cube (so it uses that cube's surface, labels,
+  // the current view and sidebar settings); afterwards the previously
+  // active cube is shown again. Composition: Viewer.composeGrid (one
+  // common crop for all panels, legend + axes once on the right).
+  const COMBINE_MAX = 4;
+  const combine = {
+    order: [],            // selected cube ids, in panel order
+    labels: new Map(),    // id → panel label (default: file name)
+    layout: "auto",       // auto | row | column | grid
+    cache: new Map(),     // id → preview render (1x), valid while open
+    rendering: false,
+    queued: false,
+    composeTimer: null
+  };
+
+  function combineGrid(n, layout) {
+    if (layout === "column") return { cols: 1, rows: n };
+    if (layout === "grid" && n === 4) return { cols: 2, rows: 2 };
+    if (layout === "row") return { cols: n, rows: 1 };
+    return n === 4 ? { cols: 2, rows: 2 } : { cols: n, rows: 1 }; // auto
+  }
+
+  function combineLabel(id) {
+    if (combine.labels.has(id)) return combine.labels.get(id);
+    const cube = state.cubes.find((c) => c.id === id);
+    return cube ? cube.baseName : "";
+  }
+
+  function combineFileName() {
+    const names = combine.order
+      .map((id) => state.cubes.find((c) => c.id === id))
+      .filter(Boolean)
+      .map((c) => c.baseName);
+    const base = names.length <= 3 ? names.join("+") : `combined_${names.length}x`;
+    return `${base}${isoTag()}.png`;
+  }
+
+  function bindCombineDialog() {
+    el.combineOpenBtn.addEventListener("click", openCombine);
+    el.combineClose.addEventListener("click", closeCombine);
+    el.combineDialog.addEventListener("mousedown", (e) => {
+      if (e.target === el.combineDialog) closeCombine(); // click on backdrop
+    });
+    // Escape closes the dialog wherever the focus is (after a button
+    // was briefly disabled during rendering, focus falls back to <body>).
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !el.combineDialog.hidden) { e.preventDefault(); closeCombine(); }
+    });
+    el.combineLayout.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b || b.disabled) return;
+      combine.layout = b.dataset.layout;
+      updateCombineControls();
+      scheduleCombineCompose();
+    });
+    el.combineLetters.addEventListener("change", () => scheduleCombineCompose());
+    el.combineCopy.addEventListener("click", copyCombined);
+    el.combineSave.addEventListener("click", saveCombined);
+  }
+
+  function openCombine() {
+    if (!viewerInitialized || state.busy || state.cubes.length < 2) return;
+    const ids = state.cubes.map((c) => c.id);
+    combine.order = combine.order.filter((id) => ids.includes(id));
+    if (combine.order.length < 2) {
+      if (ids.length <= COMBINE_MAX) {
+        combine.order = ids.slice();
+      } else {
+        const start = Math.max(0, ids.indexOf(state.activeId));
+        combine.order = Array.from({ length: COMBINE_MAX }, (_, k) => ids[(start + k) % ids.length]);
+      }
+    }
+    combine.cache.clear();
+    el.combinePreview.hidden = true;
+    el.combinePreview.removeAttribute("src");
+    el.combineDialog.hidden = false;
+    renderCombineList();
+    updateCombineControls();
+    el.combineClose.focus();
+    refreshCombinePreview();
+  }
+
+  function closeCombine() {
+    if (combine.rendering) return; // finishes in a moment; avoids a half-switched viewer
+    el.combineDialog.hidden = true;
+    combine.cache.clear();
+    el.combineOpenBtn.focus();
+  }
+
+  function renderCombineList() {
+    el.combineSelected.innerHTML = "";
+    el.combineAvailable.innerHTML = "";
+    const n = combine.order.length;
+
+    combine.order.forEach((id, i) => {
+      const li = document.createElement("li");
+      li.className = "combine-item";
+
+      const pos = document.createElement("span");
+      pos.className = "combine-pos";
+      pos.textContent = String(i + 1);
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = combineLabel(id);
+      input.placeholder = "(no label)";
+      const cube = state.cubes.find((c) => c.id === id);
+      input.title = cube ? `Label for ${cube.name}` : "";
+      input.setAttribute("aria-label", input.title || "Panel label");
+      input.addEventListener("input", () => {
+        combine.labels.set(id, input.value);
+        scheduleCombineCompose();
+      });
+
+      const mk = (txt, title, disabled, fn) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "combine-icon";
+        b.textContent = txt;
+        b.title = title;
+        b.setAttribute("aria-label", title);
+        b.disabled = disabled;
+        b.addEventListener("click", fn);
+        return b;
+      };
+      const up = mk("↑", "Move up", i === 0, () => moveCombine(i, -1));
+      const down = mk("↓", "Move down", i === n - 1, () => moveCombine(i, 1));
+      const remove = mk("✕", "Remove from image", false, () => {
+        combine.order.splice(i, 1);
+        renderCombineList();
+        updateCombineControls();
+        refreshCombinePreview();
+      });
+
+      li.append(pos, input, up, down, remove);
+      el.combineSelected.appendChild(li);
+    });
+
+    for (const cube of state.cubes) {
+      if (combine.order.includes(cube.id)) continue;
+      const full = n >= COMBINE_MAX;
+      const li = document.createElement("li");
+      li.className = "combine-item" + (full ? " disabled" : "");
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "combine-icon";
+      add.textContent = "+";
+      add.title = full ? `At most ${COMBINE_MAX} cubes` : "Add to image";
+      add.setAttribute("aria-label", `Add ${cube.name}`);
+      add.disabled = full;
+      add.addEventListener("click", () => {
+        combine.order.push(cube.id);
+        renderCombineList();
+        updateCombineControls();
+        refreshCombinePreview();
+      });
+      const name = document.createElement("span");
+      name.className = "combine-name";
+      name.textContent = cube.baseName;
+      name.title = cube.name;
+      li.append(add, name);
+      el.combineAvailable.appendChild(li);
+    }
+
+    el.combineCount.textContent = `${n} of max. ${COMBINE_MAX}`;
+  }
+
+  function moveCombine(i, dir) {
+    const j = i + dir;
+    if (j < 0 || j >= combine.order.length) return;
+    [combine.order[i], combine.order[j]] = [combine.order[j], combine.order[i]];
+    renderCombineList();
+    scheduleCombineCompose(); // same renders, new order
+  }
+
+  function updateCombineControls() {
+    const n = combine.order.length;
+    if (combine.layout === "grid" && n !== 4) combine.layout = "auto";
+    for (const b of el.combineLayout.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.layout === combine.layout;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      b.disabled = b.dataset.layout === "grid" && n !== 4;
+    }
+    const ok = n >= 2 && !combine.rendering;
+    el.combineCopy.disabled = !ok;
+    el.combineSave.disabled = !ok;
+    el.combineClose.disabled = combine.rendering;
+  }
+
+  // Renders the panels for `ids` at `scale` by activating each cube in
+  // turn; returns the raw renders. Restores the previously active cube.
+  async function renderCombinePanels(ids, scale, useCache, onProgress) {
+    const startId = state.activeId;
+    const out = [];
+    state.busy = true;
+    document.body.classList.add("is-busy");
+    try {
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        if (useCache && combine.cache.has(id)) {
+          out.push(combine.cache.get(id));
+          continue;
+        }
+        if (onProgress) onProgress(i + 1, ids.length);
+        await activateCube(id);
+        const raw = await Viewer.renderRaw({ scale });
+        if (useCache) combine.cache.set(id, raw);
+        out.push(raw);
+      }
+    } finally {
+      if (state.activeId !== startId && state.cubes.some((c) => c.id === startId)) await activateCube(startId);
+      state.busy = false;
+      document.body.classList.remove("is-busy");
+    }
+    return out;
+  }
+
+  async function composeCombined(raws, scale) {
+    const n = raws.length;
+    const { cols, rows } = combineGrid(n, combine.layout);
+    const legendElements = [];
+    for (const r of raws) for (const e of r.legendElements) if (!legendElements.includes(e)) legendElements.push(e);
+    return Viewer.composeGrid(
+      raws.map((r, i) => ({ dataUrl: r.dataUrl, label: combineLabel(combine.order[i]).trim() })),
+      {
+        cols,
+        rows,
+        letters: el.combineLetters.checked,
+        scale: Math.min(...raws.map((r) => r.effScale)) || scale,
+        legendElements,
+        axesQuat: raws[0].axesQuat,
+        dpi: 100 * state.pngScale,
+        maxDim: 8192
+      }
+    );
+  }
+
+  // Re-renders missing preview panels (1x), then composes.
+  async function refreshCombinePreview() {
+    if (el.combineDialog.hidden) return;
+    if (combine.order.length < 2) {
+      el.combinePreview.hidden = true;
+      el.combineStatus.textContent = "Select 2–4 cubes";
+      el.combineSize.textContent = "";
+      updateCombineControls();
+      return;
+    }
+    if (combine.rendering) { combine.queued = true; return; }
+    combine.rendering = true;
+    updateCombineControls();
+    try {
+      const ids = combine.order.slice();
+      await renderCombinePanels(ids, 1, true, (i, n) => {
+        el.combineStatus.textContent = `Rendering preview ${i}/${n}…`;
+      });
+    } catch (err) {
+      el.combineStatus.textContent = "Preview failed: " + err.message;
+    } finally {
+      combine.rendering = false;
+      updateCombineControls();
+    }
+    if (combine.queued) {
+      combine.queued = false;
+      return refreshCombinePreview();
+    }
+    await composeCombinePreview();
+  }
+
+  function scheduleCombineCompose() {
+    clearTimeout(combine.composeTimer);
+    combine.composeTimer = setTimeout(() => {
+      if (combine.order.every((id) => combine.cache.has(id))) composeCombinePreview();
+      else refreshCombinePreview();
+    }, 120);
+  }
+
+  async function composeCombinePreview() {
+    if (el.combineDialog.hidden || combine.order.length < 2) return;
+    const raws = combine.order.map((id) => combine.cache.get(id));
+    if (raws.some((r) => !r)) return refreshCombinePreview();
+    try {
+      const url = await composeCombined(raws, 1);
+      el.combinePreview.src = url;
+      el.combinePreview.hidden = false;
+      el.combineStatus.textContent = "";
+      await el.combinePreview.decode().catch(() => {});
+      // Estimated final size at the chosen factor (preview is 1x).
+      const f = state.pngScale / (Math.min(...raws.map((r) => r.effScale)) || 1);
+      let w = el.combinePreview.naturalWidth * f, h = el.combinePreview.naturalHeight * f;
+      const fit = Math.min(1, 8192 / Math.max(w, h));
+      w = Math.round(w * fit); h = Math.round(h * fit);
+      el.combineSize.textContent = `≈ ${w} × ${h} px · ${state.pngScale}× · ${100 * state.pngScale} dpi`;
+    } catch (err) {
+      el.combineStatus.textContent = "Preview failed: " + err.message;
+    }
+  }
+
+  // Full-resolution render for Copy/Save.
+  async function buildCombinedFull(btn) {
+    const label = btn.textContent;
+    combine.rendering = true;
+    updateCombineControls();
+    try {
+      const ids = combine.order.slice();
+      const raws = await renderCombinePanels(ids, state.pngScale, false, (i, n) => {
+        btn.textContent = `Rendering ${i}/${n}…`;
+      });
+      btn.textContent = "Composing…";
+      return await composeCombined(raws, state.pngScale);
+    } finally {
+      combine.rendering = false;
+      btn.textContent = label;
+      updateCombineControls();
+    }
+  }
+
+  async function saveCombined() {
+    if (combine.order.length < 2 || combine.rendering) return;
+    try {
+      const url = await buildCombinedFull(el.combineSave);
+      downloadDataUrl(url, combineFileName());
+    } catch (err) {
+      alert("Could not create the combined image:\n" + err.message);
+    }
+  }
+
+  function copyCombined() {
+    if (combine.order.length < 2 || combine.rendering) return;
+    if (!navigator.clipboard || typeof window.ClipboardItem === "undefined") {
+      alert("Copying images isn't supported by this browser here.\nUse Save PNG instead.");
+      return;
+    }
+    const btn = el.combineCopy;
+    // ClipboardItem gets the promise synchronously (Safari user-gesture rule).
+    const blobPromise = buildCombinedFull(btn).then((url) => fetch(url)).then((r) => r.blob());
+    navigator.clipboard
+      .write([new ClipboardItem({ "image/png": blobPromise })])
+      .then(() => {
+        btn.textContent = "Copied ✓";
+        setTimeout(() => { btn.textContent = "Copy PNG"; }, 1500);
+      })
+      .catch((err) => {
+        alert("Could not copy the image to the clipboard:\n" + err.message + "\nUse Save PNG instead.");
       });
   }
 
@@ -766,18 +1364,18 @@
   // rather than by the user's own input.
   function syncControlsFromState() {
     el.isoValue.value = UI.isoValueToSlider(state.iso.isovalue);
-    el.isoValueLabel.textContent = UI.formatIso(state.iso.isovalue);
+    fields.isoValue.set(state.iso.isovalue);
     el.isoOpacity.value = state.iso.opacity;
-    el.isoOpacityLabel.textContent = state.iso.opacity.toFixed(2);
+    fields.isoOpacity.set(state.iso.opacity);
     el.isoShowPos.checked = state.iso.showPos;
     el.isoShowNeg.checked = state.iso.showNeg;
     el.isoColorPos.value = state.iso.posColor;
     el.isoColorNeg.value = state.iso.negColor;
 
     el.bondTolerance.value = state.bondTolerancePct;
-    el.bondToleranceLabel.textContent = `${state.bondTolerancePct}%`;
+    fields.bondTolerance.set(state.bondTolerancePct);
     el.bondRadius.value = state.bondRadius;
-    el.bondRadiusLabel.textContent = `${state.bondRadius.toFixed(2)} Å`;
+    fields.bondRadius.set(state.bondRadius);
     el.legendToggle.checked = state.showLegend;
     el.keepHeteroH.checked = state.keepHeteroH;
     el.axesToggle.checked = state.showAxes;

@@ -666,3 +666,344 @@ input[type="color"]::-moz-color-swatch { border: none; border-radius: 50%; }
 @keyframes iso-spin {
   to { transform: rotate(360deg); }
 }
+
+/* ---- Editable number fields next to sliders (UI.numberField) ---- */
+.num-field-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.num-field {
+  width: 4.6em;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 0.78rem;
+  text-align: right;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.element-row .num-field { width: 3.8em; font-size: 0.76rem; }
+
+.num-field:hover { border-color: var(--border-strong); }
+
+.num-field:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.num-field.invalid {
+  border-color: #c0392b;
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.18);
+}
+
+.num-field-unit {
+  font-size: 0.74rem;
+  color: var(--muted);
+  min-width: 0.9em;
+}
+
+/* While "Save all PNGs" runs, the tab bar is locked (switching is done
+   by the exporter itself). */
+body.is-busy .cube-tab,
+body.is-busy .cube-add { cursor: progress; opacity: 0.7; }
+
+/* ---- PNG resolution picker (1x–4x) ---- */
+.res-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-soft);
+}
+
+.res-picker-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  padding: 0 5px 0 4px;
+}
+
+.res-opt {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.res-opt:hover { background: var(--border); }
+
+.res-opt.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.res-opt:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.res-size {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px 0 4px;
+  white-space: nowrap;
+}
+
+.res-size:empty { display: none; }
+
+/* Alt held over the viewer / Alt + drag = in-plane rotation */
+.viewer-3d.alt-held,
+.viewer-3d.alt-held canvas,
+.viewer-3d.in-plane-dragging,
+.viewer-3d.in-plane-dragging canvas { cursor: alias; }
+
+.hint-text + .control-row { margin-top: 12px; }
+
+/* Best view button while a best view is shown */
+/* Fixed min width so the toolbar doesn't jump when the label changes.
+   The generic .btn-small.active fills the button with the accent color;
+   here it stays light with accent border + text, so the label is legible. */
+#best-view {
+  font-variant-numeric: tabular-nums;
+  min-width: 11.5em;
+}
+#best-view.active {
+  background: var(--panel-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ---- Combine dialog ---- */
+.btn-small.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn-small.btn-primary:hover { filter: brightness(1.08); }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 32, 0.45);
+}
+.modal[hidden] { display: none; }
+
+.modal-box {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 100%);
+  max-height: calc(100vh - 32px);
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.modal-head h2 { margin: 0; font-size: 1rem; }
+
+.modal-x {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.4rem;
+  line-height: 1;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.modal-x:hover { background: var(--panel-soft); color: var(--text); }
+
+.modal-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: 16px;
+  padding: 14px 16px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+}
+.modal-foot .res-size { margin-right: auto; }
+
+.combine-side { min-width: 0; }
+.combine-side .control-section-title { margin-top: 4px; }
+.combine-side .control-section-title + .seg { margin-bottom: 10px; }
+.combine-count { font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
+
+.combine-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.combine-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  font-size: 0.8rem;
+}
+
+.combine-item .combine-pos {
+  flex-shrink: 0;
+  width: 1.5em;
+  text-align: center;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.combine-item input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.combine-item input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.combine-icon {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.combine-icon:hover:not(:disabled) { border-color: var(--border); color: var(--text); }
+.combine-icon:disabled { opacity: 0.3; cursor: default; }
+
+.combine-available .combine-item {
+  background: transparent;
+  border-style: dashed;
+  color: var(--muted);
+}
+.combine-available .combine-item .combine-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.combine-available .combine-item.disabled { opacity: 0.45; }
+
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel-soft);
+}
+.seg-opt {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.seg-opt:hover:not(:disabled) { background: var(--border); }
+.seg-opt.active { background: var(--accent); color: #fff; }
+.seg-opt:disabled { opacity: 0.35; cursor: default; }
+.seg-opt:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+
+.combine-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  margin: 4px 0 0;
+}
+
+.combine-preview-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  /* checkerboard-free neutral backdrop so the white image edge is visible */
+  background: var(--panel-soft);
+}
+
+.combine-preview {
+  max-width: 100%;
+  max-height: calc(100vh - 230px);
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18);
+}
+
+.combine-status {
+  position: absolute;
+  inset: auto 0 10px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.combine-preview:not([hidden]) + .combine-status:empty { display: none; }
+
+@media (max-width: 760px) {
+  .modal-body { grid-template-columns: 1fr; }
+  .combine-preview-wrap { min-height: 220px; }
+}

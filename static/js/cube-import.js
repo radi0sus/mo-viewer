@@ -121,6 +121,7 @@ window.MOVIEWER_CUBE = (() => {
       atoms.push({
         index: i,
         element: elementSymbol(atomicNumber),
+        atomicNumber: Math.round(atomicNumber),
         x: xB * BOHR_TO_ANGSTROM,
         y: yB * BOHR_TO_ANGSTROM,
         z: zB * BOHR_TO_ANGSTROM

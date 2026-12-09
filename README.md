@@ -18,7 +18,9 @@ any static file server.
 - **Several cubes at once** — drop or select multiple files in one go (or
   add more later); each gets a tab in the bar above the viewer. Switch
   with a click or the ← / → keys, close with × (or middle-click). Cubes of
-  the same molecule keep the current camera orientation when switching,
+  the same molecule (same atoms in the same order, positions within
+  0.3 Å RMS) keep the current camera — rotation, zoom and panning — when
+  switching,
   and atom labels and the high-res cache are kept per cube.
   Isosurfaces are built once per cube and then cached: switching back to
   a tab just shows the existing surface again. Changing a setting
@@ -56,6 +58,53 @@ any static file server.
   unless it would cover part of the molecule or isosurface; then it moves
   to the first free corner, and if no corner is free the image gets an
   extra strip on the left for it.
+- **Best view** (toolbar) — aligns the molecule to its principal axes
+  (from the atom positions). First click: *top* — largest extent
+  horizontal, second largest vertical, looking along the thinnest
+  direction, so planar molecules/ligands are seen face-on. Click again for
+  *front* and *side*, then it cycles. The button shows the active view
+  until you rotate by hand (zooming/panning keep it). Axis directions
+  follow a fixed rule (the heavier / further-out side points right and
+  up), so the same molecule always gives the same picture. For very
+  symmetric molecules the in-plane angle is arbitrary — fine-tune with
+  Alt + drag.
+- **Alt + drag** (Option + drag on a Mac) in the viewer rotates the
+  molecule in the screen plane (like turning a sheet of paper on a desk),
+  following the pointer around the centre. Normal dragging still rotates
+  freely; Reset view returns to the cube file's axes (x right, y up).
+- **PNG resolution 1× / 2× / 3× / 4×** (toolbar, default 3×, remembered
+  in the browser) — applies to Export PNG, Copy PNG and Save all PNGs.
+  1× = as many pixels as the viewer shows on screen, 4× = four times as
+  many, on any display (retina or not). The dpi tag scales along (100 dpi
+  per 1×), so the printed size stays the same and higher factors are just
+  sharper. The size next to it is the maximum before the auto-crop. If the
+  graphics card or browser can't render that large, the image is reduced
+  to the largest size that fits instead of being cut off.
+- **Save all PNGs** (shown once two or more cubes are loaded) — exports
+  every loaded cube exactly like Export PNG, with the current view and
+  sidebar settings, and downloads them together as one ZIP
+  (`mo-viewer-images.zip`, one `<cube name>.png` each). Cubes whose
+  isosurface hasn't been built yet are rendered on the way, so nothing is
+  skipped; it just takes a little longer. Cubes of the same molecule share
+  the camera orientation; afterwards the previously active cube is shown
+  again.
+- **Combine…** (shown once two or more cubes are loaded) — puts 2–4 cubes
+  into one image. In the dialog: pick the cubes (max. 4), order them with
+  ↑ / ↓, edit each panel's label (default: file name), optionally add
+  letters (a)–(d), and choose the layout: Auto (2–3 in a row, 4 as 2 × 2),
+  Row, Column or 2 × 2. All panels use the current view and sidebar
+  settings and ONE common crop, so the molecule has the same size and
+  position in every panel; legend and axes indicator appear once, on the
+  right. The preview renders at 1×, Copy PNG / Save PNG at the chosen
+  PNG resolution (whole image capped at 8192 px). File name:
+  `MO_9+MO_10_iso0.06.png` for 2–3 cubes, `combined_4x_iso0.06.png` for 4.
+- **Isovalue in file names** — every exported PNG/ZIP name ends in
+  `_iso<value>`, e.g. `mo87a_iso0.06.png`, `mo-viewer-images_iso0.06.zip`.
+- **Number fields** — every slider has an editable value field next to
+  it (isovalue, opacity, bond tolerance/radius, element radii). Type a
+  value and press Enter (a decimal comma like `0,02` works too), use ↑ / ↓
+  to step (Shift = 10 steps), Escape to cancel. Typed values may go
+  beyond the slider's own range, e.g. an element radius of 1.8 Å.
 - **Copy PNG** — puts the exact same image on the clipboard, ready to
   paste into PowerPoint, Word, a chat, etc.
 - **Settings save/load/reset** — every control in the right-hand sidebar

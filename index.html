@@ -30,6 +30,42 @@
   above to browse.
 </div>
 
+<div id="combine-dialog" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="combine-title">
+    <div class="modal-head">
+      <h2 id="combine-title">Combine images</h2>
+      <button type="button" id="combine-close" class="modal-x" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="combine-side">
+        <p class="control-section-title">Cubes <span class="combine-count" id="combine-count"></span></p>
+        <ol id="combine-selected" class="combine-list"></ol>
+        <ul id="combine-available" class="combine-list combine-available"></ul>
+
+        <p class="control-section-title">Layout</p>
+        <div id="combine-layout" class="seg" role="radiogroup" aria-label="Layout">
+          <button type="button" class="seg-opt" data-layout="auto" role="radio">Auto</button>
+          <button type="button" class="seg-opt" data-layout="row" role="radio">Row</button>
+          <button type="button" class="seg-opt" data-layout="column" role="radio">Column</button>
+          <button type="button" class="seg-opt" data-layout="grid" role="radio">2 × 2</button>
+        </div>
+
+        <label class="combine-check"><input type="checkbox" id="combine-letters" /> Letters (a), (b), …</label>
+        <p class="hint-text">All panels use the current view, sidebar settings and one common crop, so the molecule has the same size and position in each. Legend and axes appear once, on the right. Resolution follows the PNG 1×–4× setting.</p>
+      </div>
+      <div class="combine-preview-wrap">
+        <img id="combine-preview" class="combine-preview" alt="Preview of the combined image" hidden />
+        <div id="combine-status" class="combine-status">Select 2–4 cubes</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span id="combine-size" class="res-size"></span>
+      <button type="button" id="combine-copy" class="btn-small">Copy PNG</button>
+      <button type="button" id="combine-save" class="btn-small btn-primary">Save PNG</button>
+    </div>
+  </div>
+</div>
+
 <div id="drop-overlay" class="drop-overlay" hidden>
   <div class="drop-overlay-box">
     <div class="drop-overlay-icon">⬇</div>
@@ -42,10 +78,21 @@
   <section class="panel viewer-panel" id="viewer-panel">
     <div class="panel-toolbar" id="viewer-controls-row">
       <button id="reset-view" class="btn-small">Reset view</button>
+      <button id="best-view" class="btn-small" title="Align the molecule to its principal axes. Click again for the next of three views: top, front, side.">Best view</button>
       <button id="export-png" class="btn-small">Export PNG</button>
       <button id="copy-png" class="btn-small" title="Copy the same image as Export PNG to the clipboard">Copy PNG</button>
+      <button id="save-all-png" class="btn-small" title="Export a PNG of every loaded cube, with the current view and settings, as one ZIP file" hidden>Save all PNGs</button>
+      <button id="combine-open" class="btn-small" title="Combine 2–4 cubes into one image" hidden>Combine…</button>
+      <div class="res-picker" role="radiogroup" aria-label="PNG resolution" title="Resolution of exported and copied PNGs">
+        <span class="res-picker-label">PNG</span>
+        <button type="button" class="res-opt" role="radio" data-scale="1">1×</button>
+        <button type="button" class="res-opt" role="radio" data-scale="2">2×</button>
+        <button type="button" class="res-opt" role="radio" data-scale="3">3×</button>
+        <button type="button" class="res-opt" role="radio" data-scale="4">4×</button>
+        <span id="res-size" class="res-size"></span>
+      </div>
       <span class="toolbar-divider"></span>
-      <span class="filter-label">Click an atom to toggle its label</span>
+      <span class="filter-label">Click an atom to toggle its label · Alt + drag rotates in-plane</span>
     </div>
     <div id="viewer-3d" class="viewer-3d">
       <div id="viewer-legend" class="viewer-legend"></div>
@@ -82,7 +129,7 @@
         <input type="color" id="iso-color-neg" value="#ff0d0d" />
         <label class="switch"><input type="checkbox" id="iso-show-neg" checked /><span class="switch-slider"></span></label>
       </div>
-      <p class="hint-text">Toggle a lobe off to show only the positive or negative phase. The isovalue slider uses a log scale — read the exact value on the right.</p>
+      <p class="hint-text">Toggle a lobe off to show only the positive or negative phase. The isovalue slider uses a log scale. Every value field on the right can be typed into (Enter to apply, ↑ / ↓ to step, Shift = 10 steps); typed values may go beyond the slider range.</p>
 
       <div class="control-row">
         <label class="filter-label" for="iso-hi-res">High-res isosurface</label>
@@ -114,6 +161,7 @@
 
     <div class="control-section">
       <p class="control-section-title">View</p>
+
 
       <div class="control-row">
         <label class="switch"><input type="checkbox" id="axes-toggle" /><span class="switch-slider"></span></label>
@@ -159,6 +207,7 @@
 <script src="static/js/cube-supersample.js"></script>
 <script src="static/js/viewer.js"></script>
 <script src="static/js/ui.js"></script>
+<script src="static/js/zip-store.js"></script>
 <script src="static/js/app.js"></script>
 </body>
 </html>

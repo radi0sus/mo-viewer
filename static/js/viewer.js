@@ -92,6 +92,194 @@ window.MOVIEWER_VIEWER = (() => {
     };
   }
 
+  // ---- View angles (Tilt / Turn / In-plane) ----
+  // The view rotation (3Dmol's getView() quaternion) maps model
+  // coordinates to screen coordinates: x right, y up, z toward the
+  // viewer. It is expressed as three angles about those SCREEN axes,
+  // applied in a fixed order:
+  //
+  //     R = Rz(inPlane) · Ry(turn) · Rx(tilt)
+  //
+  // tilt first, turn second, in-plane last. Because the in-plane
+  // rotation is applied last it always turns the picture exactly in the
+  // screen plane, whatever the other two are. All angles in degrees,
+  // positive = counter-clockwise looking down the axis (in-plane:
+  // counter-clockwise on screen). All zero = the cube file's own axes
+  // (x right, y up).
+  const DEG = Math.PI / 180;
+
+  function qMul(a, b) {
+    return {
+      w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+      x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    };
+  }
+
+  function quatFromAngles({ tilt, turn, inPlane }) {
+    const hx = (tilt * DEG) / 2, hy = (turn * DEG) / 2, hz = (inPlane * DEG) / 2;
+    const qx = { x: Math.sin(hx), y: 0, z: 0, w: Math.cos(hx) };
+    const qy = { x: 0, y: Math.sin(hy), z: 0, w: Math.cos(hy) };
+    const qz = { x: 0, y: 0, z: Math.sin(hz), w: Math.cos(hz) };
+    return qMul(qz, qMul(qy, qx));
+  }
+
+  function matFromQuat(q) {
+    const n = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+    const x = q.x / n, y = q.y / n, z = q.z / n, w = q.w / n;
+    return [
+      [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]
+    ];
+  }
+
+  const wrap180 = (deg) => {
+    let d = ((deg + 180) % 360 + 360) % 360 - 180;
+    if (d === -180) d = 180;
+    return d;
+  };
+  const angDist = (a, b) => Math.abs(wrap180(a - b));
+  const round1 = (v) => Math.round(v * 10) / 10 || 0; // "|| 0" turns -0 into 0
+
+  // Every orientation has two (tilt, turn, inPlane) triples; the one
+  // closest to `prev` is returned, so values move continuously while
+  // dragging with the mouse instead of flipping between equivalents.
+  // At turn = ±90° (gimbal lock) tilt and in-plane can't be told apart;
+  // there the previous in-plane value is kept.
+  function anglesFromQuat(q, prev) {
+    const m = matFromQuat(q);
+    const sinTurn = Math.max(-1, Math.min(1, -m[2][0]));
+    const cands = [];
+
+    if (Math.abs(sinTurn) < 0.999999) {
+      const b = Math.asin(sinTurn);
+      const a = Math.atan2(m[2][1], m[2][2]);
+      const g = Math.atan2(m[1][0], m[0][0]);
+      cands.push([a, b, g], [a + Math.PI, Math.PI - b, g + Math.PI]);
+    } else {
+      const g = prev ? prev.inPlane * DEG : 0;
+      const c = Math.cos(g), s = Math.sin(g);
+      // M = Rz(-g) · m = Ry(b) · Rx(a)
+      const M00 = c * m[0][0] + s * m[1][0];
+      const M11 = -s * m[0][1] + c * m[1][1];
+      const M12 = -s * m[0][2] + c * m[1][2];
+      const M20 = m[2][0];
+      cands.push([Math.atan2(-M12, M11), Math.atan2(-M20, M00), g]);
+    }
+
+    let best = null, bestDist = Infinity;
+    for (const [a, b, g] of cands) {
+      const cand = { tilt: wrap180(a / DEG), turn: wrap180(b / DEG), inPlane: wrap180(g / DEG) };
+      const dist = prev
+        ? angDist(cand.tilt, prev.tilt) + angDist(cand.turn, prev.turn) + angDist(cand.inPlane, prev.inPlane)
+        : Math.abs(cand.turn) > 90 ? 1 : 0; // without history prefer |turn| ≤ 90
+      if (dist < bestDist) { best = cand; bestDist = dist; }
+    }
+    return { tilt: round1(best.tilt), turn: round1(best.turn), inPlane: round1(best.inPlane) };
+  }
+
+  let viewChangeListener = null;
+  let suppressViewNotify = false;
+  let lastAngles = { tilt: 0, turn: 0, inPlane: 0 };
+
+  // Optional hook fn(angles) on mouse rotation (currently unused by
+  // app.js; the angle math above is what Alt + drag builds on).
+  function onViewAnglesChange(fn) {
+    viewChangeListener = fn;
+  }
+
+  function getViewAngles() {
+    if (!viewer) return { ...lastAngles };
+    lastAngles = anglesFromQuat(getViewQuaternion(), lastAngles);
+    return { ...lastAngles };
+  }
+
+  function setViewAngles(angles) {
+    if (!viewer) return;
+    const a = {
+      tilt: Number.isFinite(angles.tilt) ? angles.tilt : 0,
+      turn: Number.isFinite(angles.turn) ? angles.turn : 0,
+      inPlane: Number.isFinite(angles.inPlane) ? angles.inPlane : 0
+    };
+    const q = quatFromAngles(a);
+    const view = viewer.getView();
+    view[4] = q.x; view[5] = q.y; view[6] = q.z; view[7] = q.w;
+    suppressViewNotify = true;
+    try {
+      viewer.setView(view);
+      viewer.render();
+    } finally {
+      suppressViewNotify = false;
+    }
+    lastAngles = { ...a };
+    drawGizmo();
+  }
+
+  function handleViewChange() {
+    drawGizmo();
+    if (suppressViewNotify || !viewChangeListener) return;
+    viewChangeListener(getViewAngles());
+  }
+
+  // Alt (Option on a Mac) + drag rotates the molecule in the screen
+  // plane, like turning a sheet of paper on a desk: the angle follows
+  // the pointer around the centre of the viewer. Captured before 3Dmol
+  // sees the event, so its own trackball rotation doesn't kick in.
+  function installInPlaneDrag() {
+    let dragging = false;
+    let lastPointerAngle = 0;
+
+    const pointerAngle = (e) => {
+      const r = containerEl.getBoundingClientRect();
+      // screen y grows downward; flip so counter-clockwise is positive
+      return Math.atan2(-(e.clientY - (r.top + r.height / 2)), e.clientX - (r.left + r.width / 2)) / DEG;
+    };
+
+    const onDown = (e) => {
+      if (!e.altKey || (e.button !== undefined && e.button !== 0)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.type === "mousedown") return; // handled by the pointerdown
+      dragging = true;
+      lastPointerAngle = pointerAngle(e);
+      containerEl.classList.add("in-plane-dragging");
+      getViewAngles(); // refresh lastAngles from the current view
+    };
+    const onMove = (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = pointerAngle(e);
+      const delta = wrap180(now - lastPointerAngle);
+      lastPointerAngle = now;
+      const next = { ...lastAngles, inPlane: wrap180(lastAngles.inPlane + delta) };
+      setViewAngles(next);
+      if (viewChangeListener) viewChangeListener({ tilt: round1(next.tilt), turn: round1(next.turn), inPlane: round1(next.inPlane) });
+    };
+    const onUp = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      containerEl.classList.remove("in-plane-dragging");
+      e.stopPropagation();
+    };
+
+    for (const type of ["pointerdown", "mousedown", "touchstart"]) {
+      containerEl.addEventListener(type, (e) => { if (e.altKey) onDown(e); }, { capture: true, passive: false });
+    }
+    window.addEventListener("pointermove", onMove, { capture: true, passive: false });
+    window.addEventListener("mousemove", (e) => { if (dragging) e.stopPropagation(); }, { capture: true });
+    window.addEventListener("pointerup", onUp, { capture: true });
+    window.addEventListener("mouseup", (e) => { if (dragging) e.stopPropagation(); }, { capture: true });
+
+    // Shows the "rotate in plane" cursor while Alt is held over the viewer.
+    const setAltCursor = (on) => containerEl.classList.toggle("alt-held", on);
+    window.addEventListener("keydown", (e) => { if (e.key === "Alt") setAltCursor(true); });
+    window.addEventListener("keyup", (e) => { if (e.key === "Alt") setAltCursor(false); });
+    window.addEventListener("blur", () => setAltCursor(false));
+  }
+
   function getViewQuaternion() {
     const view = viewer.getView();
     // getView(): [posX, posY, posZ, dist, q.x, q.y, q.z, q.w, ...]
@@ -204,7 +392,8 @@ window.MOVIEWER_VIEWER = (() => {
       backgroundColor: currentBgHex,
       antialias: true
     });
-    viewer.setViewChangeCallback(drawGizmo);
+    viewer.setViewChangeCallback(handleViewChange);
+    installInPlaneDrag();
   }
 
   function setAtomClickCallback(fn) {
@@ -240,6 +429,7 @@ window.MOVIEWER_VIEWER = (() => {
     cubeRawText = cubeTextForVolume || null;
     bonds = Elements.findBonds(atoms, bondTolerancePct);
     hasZoomed = !!(options.keepView && viewer);
+    if (!options.keepView) lastBestView = null; // other molecule: start over at "top"
     bondShapes = [];
     labelHandles = [];
     isoShapes = [];
@@ -294,9 +484,68 @@ window.MOVIEWER_VIEWER = (() => {
     resize+re-render the WebGL canvas into it, grab the pixels, then put
     everything back exactly as it was.
   */
-  function exportPNG({ scale = 3, dpi = 300, maxDim = 3000 } = {}) {
-    if (!viewer || !containerEl) return Promise.reject(new Error("Viewer not initialized"));
+  // Largest render size the GPU allows (both MAX_VIEWPORT_DIMS and
+  // MAX_RENDERBUFFER_SIZE), capped at 8192 px to keep memory sane.
+  // Previously a fixed 3000 px cap silently turned 3x/4x into less on
+  // wide windows.
+  let maxRenderDimCache = null;
+  function glContext() {
+    const r = viewer && viewer.renderer;
+    return (r && (r.context || r._gl)) || null;
+  }
 
+  function maxRenderDim() {
+    if (maxRenderDimCache) return maxRenderDimCache;
+    let limit = 4096;
+    try {
+      const gl = glContext();
+      if (gl) {
+        const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+        const rb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
+        limit = Math.min(vp ? Math.min(vp[0], vp[1]) : limit, rb || limit);
+      }
+    } catch (e) { /* keep fallback */ }
+    maxRenderDimCache = Math.max(1024, Math.min(8192, limit));
+    return maxRenderDimCache;
+  }
+
+  // Pixel size the render will have for a given factor (before the
+  // auto-crop), after the GPU limit is applied.
+  function exportSize(scale) {
+    if (!containerEl) return null;
+    const rect = containerEl.getBoundingClientRect();
+    let w = Math.round(rect.width * scale);
+    let h = Math.round(rect.height * scale);
+    const maxDim = maxRenderDim();
+    let limited = false;
+    if (w > maxDim || h > maxDim) {
+      const shrink = maxDim / Math.max(w, h);
+      w = Math.round(w * shrink);
+      h = Math.round(h * shrink);
+      limited = true;
+    }
+    return { width: w, height: h, limited };
+  }
+
+  function exportPNG({ scale = 3, dpi = 300, maxDim } = {}) {
+    if (!viewer || !containerEl) return Promise.reject(new Error("Viewer not initialized"));
+    const axesQuat = axesEnabled ? getViewQuaternion() : null;
+    return renderRaw({ scale, maxDim })
+      .then(({ dataUrl, effScale }) =>
+        cropToContent(dataUrl).then((cropped) => composeExportImage(cropped, effScale, axesQuat))
+      )
+      .then((composed) => setPngDpi(composed, dpi));
+  }
+
+  // Renders the current scene off-screen at `scale` × the viewer's
+  // on-screen size, on white, uncropped, without legend/axes.
+  // Resolves { dataUrl, effScale, legendElements, axesQuat }; effScale is
+  // the factor actually used (it can be lower than asked if the GPU or
+  // browser can't render that large).
+  function renderRaw({ scale = 3, maxDim } = {}) {
+    if (!viewer || !containerEl) return Promise.reject(new Error("Viewer not initialized"));
+    if (!maxDim) maxDim = maxRenderDim();
+    const legendElements = lastShowLegend ? [...lastLegendElements] : [];
     const axesQuat = axesEnabled ? getViewQuaternion() : null;
 
     return new Promise((resolve) => {
@@ -307,7 +556,17 @@ window.MOVIEWER_VIEWER = (() => {
         requestAnimationFrame(() => {
           const prevWidth = containerEl.style.width;
           const prevHeight = containerEl.style.height;
+          const prevFlex = containerEl.style.flex;
           const rect = containerEl.getBoundingClientRect();
+
+          // `scale` is meant in final image pixels per on-screen (CSS)
+          // pixel of the viewer: 1x = as many pixels as the viewer shows,
+          // 4x = four times that. 3Dmol itself renders at
+          // max(devicePixelRatio, 2) canvas pixels per CSS pixel, so the
+          // container is sized by that ratio to hit the target exactly
+          // (on any screen, retina or not).
+          const canvas = viewer.getCanvas();
+          const pxRatio = (canvas && canvas.width && rect.width) ? canvas.width / rect.width : 1;
 
           let targetW = Math.round(rect.width * scale);
           let targetH = Math.round(rect.height * scale);
@@ -317,28 +576,190 @@ window.MOVIEWER_VIEWER = (() => {
             targetH = Math.round(targetH * shrink);
           }
 
+          // The container is a flex item (flex: 1), which ignores an
+          // explicit height — without switching that off only the width
+          // grew, and since 3Dmol scales the scene by the viewport HEIGHT
+          // the export came out at screen resolution whatever the factor.
+          const renderAt = (w, h) => {
+            containerEl.style.flex = "none";
+            containerEl.style.width = `${w / pxRatio}px`;
+            containerEl.style.height = `${h / pxRatio}px`;
+            viewer.resize();
+            viewer.setBackgroundColor("0xffffff", 1);
+            viewer.render();
+          };
+
+          renderAt(targetW, targetH);
+
+          // Browsers may silently give WebGL a smaller drawing buffer than
+          // the canvas asks for (memory limits) — the render would then be
+          // cut off. Detect that and render once more at a size that fits.
+          const gl = glContext();
+          if (gl && canvas && canvas.width && canvas.height) {
+            const fitW = gl.drawingBufferWidth / canvas.width;
+            const fitH = gl.drawingBufferHeight / canvas.height;
+            const fit = Math.min(fitW, fitH);
+            if (fit < 0.995) {
+              targetW = Math.floor(targetW * fit * 0.98);
+              targetH = Math.floor(targetH * fit * 0.98);
+              renderAt(targetW, targetH);
+            }
+          }
+
           const effScale = targetW / rect.width;
-
-          containerEl.style.width = `${targetW}px`;
-          containerEl.style.height = `${targetH}px`;
-          viewer.resize();
-          viewer.setBackgroundColor("0xffffff", 1);
-          viewer.render();
-
           const rawDataUrl = viewer.pngURI();
 
           viewer.setBackgroundColor(currentBgHex);
           containerEl.style.width = prevWidth;
           containerEl.style.height = prevHeight;
+          containerEl.style.flex = prevFlex;
           viewer.resize();
           viewer.render();
 
-          cropToContent(rawDataUrl)
-            .then((cropped) => composeExportImage(cropped, effScale, axesQuat))
-            .then((composed) => resolve(setPngDpi(composed, dpi)));
+          resolve({ dataUrl: rawDataUrl, effScale, legendElements, axesQuat });
         });
       });
     });
+  }
+
+  // ---- Combined image (2–4 panels) ----
+  //
+  // panels: [{ dataUrl, label }] — raw renders from renderRaw(), all of the
+  // same size (same viewer, same factor).
+  //
+  // All panels get ONE common crop box (the union of everything drawn in
+  // any of them, plus padding), so the molecule has the same size and the
+  // same position in every panel and orbitals can be compared directly —
+  // cropping each panel on its own would shift and rescale them.
+  //
+  //   cols, rows   grid (row-major, left to right, top to bottom)
+  //   letters      prefix labels with (a), (b), …
+  //   scale        the render factor (sizes of text, gaps, legend)
+  //   legendElements  union of the panels' visible elements ([] = none)
+  //   axesQuat     view quaternion for the axes indicator, or null
+  //   dpi          pHYs value
+  //   maxDim       the final image is scaled down to fit this
+  //
+  // Legend and axes indicator are drawn once, in a column at the right.
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Could not load a rendered panel."));
+      img.src = src;
+    });
+  }
+
+  function contentBox(img) {
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const cx = c.getContext("2d");
+    cx.drawImage(img, 0, 0);
+    const { data } = cx.getImageData(0, 0, c.width, c.height);
+    let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < c.height; y++) {
+      const row = y * c.width * 4;
+      for (let x = 0; x < c.width; x++) {
+        const i = row + x * 4;
+        if (data[i] < 250 || data[i + 1] < 250 || data[i + 2] < 250) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return maxX < 0 ? null : { minX, minY, maxX, maxY };
+  }
+
+  async function composeGrid(panels, {
+    cols, rows, letters = false, scale = 1, legendElements = [], axesQuat = null, dpi = 100, maxDim = 8192
+  }) {
+    const imgs = await Promise.all(panels.map((p) => loadImage(p.dataUrl)));
+    const W = Math.max(...imgs.map((i) => i.width));
+    const H = Math.max(...imgs.map((i) => i.height));
+
+    // Union crop box over all panels.
+    let box = null;
+    for (const img of imgs) {
+      const b = contentBox(img);
+      if (!b) continue;
+      box = box
+        ? { minX: Math.min(box.minX, b.minX), minY: Math.min(box.minY, b.minY), maxX: Math.max(box.maxX, b.maxX), maxY: Math.max(box.maxY, b.maxY) }
+        : b;
+    }
+    if (!box) box = { minX: 0, minY: 0, maxX: W - 1, maxY: H - 1 };
+    const cw0 = box.maxX - box.minX + 1, ch0 = box.maxY - box.minY + 1;
+    const padX = Math.round(cw0 * 0.04), padY = Math.round(ch0 * 0.04);
+    const cropX = Math.max(0, box.minX - padX), cropY = Math.max(0, box.minY - padY);
+    const cellW = Math.min(W - cropX, cw0 + 2 * padX);
+    const cellH = Math.min(H - cropY, ch0 + 2 * padY);
+
+    const s = scale;
+    const margin = Math.round(12 * s);
+    const gap = Math.round(16 * s);
+    const hasLabels = panels.some((p) => p.label) || letters;
+    const fontSize = Math.round(15 * s);
+    const labelH = hasLabels ? Math.round(fontSize * 1.9) : 0;
+
+    // Right-hand column: axes indicator on top, legend at the bottom.
+    const measureCtx = document.createElement("canvas").getContext("2d");
+    const legend = legendElements.length ? measureLegend(measureCtx, legendElements, s) : null;
+    const axesLen = 30 * s, axesLabelPad = 13 * s;
+    const axesRadius = axesQuat ? axesLen + axesLabelPad + 10 * s : 0;
+    const sideW = Math.max(legend ? legend.width : 0, axesQuat ? axesRadius * 2 : 0);
+    const sideCol = sideW > 0 ? gap + sideW : 0;
+
+    const gridW = cols * cellW + (cols - 1) * gap;
+    const gridH = rows * (cellH + labelH) + (rows - 1) * gap;
+    const minSideH = (legend ? legend.height : 0) + (axesQuat ? axesRadius * 2 + gap : 0);
+    let outW = margin * 2 + gridW + sideCol;
+    let outH = margin * 2 + Math.max(gridH, minSideH);
+
+    // Keep the final image within maxDim (scaled as a whole).
+    const fit = Math.min(1, maxDim / Math.max(outW, outH));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(outW * fit);
+    canvas.height = Math.round(outH * fit);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(fit, 0, 0, fit, 0, 0);
+    ctx.imageSmoothingQuality = "high";
+
+    panels.forEach((p, i) => {
+      const col = i % cols, row = Math.floor(i / cols);
+      const x = margin + col * (cellW + gap);
+      const y = margin + row * (cellH + labelH + gap);
+      if (hasLabels) {
+        const letter = letters ? `(${String.fromCharCode(97 + i)})` : "";
+        const text = [letter, p.label || ""].filter(Boolean).join(" ");
+        ctx.font = `${fontSize}px sans-serif`;
+        ctx.fillStyle = "#1a1a1a";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "center";
+        ctx.fillText(text, x + cellW / 2, y + labelH / 2, cellW);
+      }
+      ctx.drawImage(imgs[i], cropX, cropY, cellW, cellH, x, y + labelH, cellW, cellH);
+    });
+
+    if (sideCol) {
+      const colX = margin + gridW + gap;
+      if (axesQuat) {
+        drawAxesTriad(ctx, axesQuat, colX + sideW / 2, margin + axesRadius, axesLen, {
+          lineWidth: 2.5 * s, headLen: 7 * s, fontSize: 11 * s, labelPad: axesLabelPad
+        });
+      }
+      if (legend) {
+        legend.x = colX;
+        legend.y = outH - margin - legend.height;
+        drawLegendOnCanvas(ctx, legend, lastLegendColorOverrides, s);
+      }
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return setPngDpi(canvas.toDataURL("image/png"), dpi);
   }
 
   // Draws the same element-color legend shown on screen onto the
@@ -523,6 +944,10 @@ window.MOVIEWER_VIEWER = (() => {
 
     ctx.font = `${L.fontSize}px sans-serif`;
     ctx.textBaseline = "middle";
+    // Set explicitly: a caller may have left textAlign at "center" (the
+    // panel labels in composeGrid do), which drew each symbol centred on
+    // its start point — i.e. half on top of its color swatch.
+    ctx.textAlign = "left";
 
     ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
     ctx.strokeStyle = "#c0c0c0";
@@ -927,12 +1352,199 @@ window.MOVIEWER_VIEWER = (() => {
     if (el) el.innerHTML = "";
   }
 
+  // Back to the cube file's own axes (all view angles 0), re-centred.
   function resetView() {
     if (!viewer) return;
+    setViewAngles({ tilt: 0, turn: 0, inPlane: 0 });
     viewer.zoomTo();
     viewer.zoom(0.8);
     viewer.render();
     drawGizmo();
+  }
+
+  // ---- Best view (principal axes) ----
+  //
+  // The principal axes of the atom positions (eigenvectors of their
+  // covariance) are the directions in which the molecule is most / least
+  // spread out. Three views are offered, cycled by repeated clicks:
+  //
+  //   0  "top"   — largest axis horizontal, 2nd vertical, looking along the
+  //               smallest (flat molecules/ligands seen face-on)
+  //   1  "front" — largest horizontal, smallest vertical
+  //   2  "side"  — 2nd horizontal, smallest vertical
+  //
+  // Eigenvector signs are arbitrary, so each axis is oriented with a fixed
+  // rule (the side carrying more atomic-number-weighted "mass" further out
+  // points right / up) — the same molecule always gives the same picture.
+  const BEST_VIEW_NAMES = ["top", "front", "side"];
+  let lastBestView = null; // { index, q } of the last best view set
+  let viewAnim = null;
+
+  // Jacobi eigen-decomposition of a symmetric 3x3 matrix.
+  function eigenSym3(a) {
+    const m = a.map((r) => r.slice());
+    const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    for (let sweep = 0; sweep < 50; sweep++) {
+      const off = Math.abs(m[0][1]) + Math.abs(m[0][2]) + Math.abs(m[1][2]);
+      if (off < 1e-12) break;
+      for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+        if (Math.abs(m[p][q]) < 1e-15) continue;
+        const theta = (m[q][q] - m[p][p]) / (2 * m[p][q]);
+        const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+        const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < 3; k++) {
+          const mkp = m[k][p], mkq = m[k][q];
+          m[k][p] = c * mkp - s * mkq;
+          m[k][q] = s * mkp + c * mkq;
+        }
+        for (let k = 0; k < 3; k++) {
+          const mpk = m[p][k], mqk = m[q][k];
+          m[p][k] = c * mpk - s * mqk;
+          m[q][k] = s * mpk + c * mqk;
+        }
+        for (let k = 0; k < 3; k++) {
+          const vkp = v[k][p], vkq = v[k][q];
+          v[k][p] = c * vkp - s * vkq;
+          v[k][q] = s * vkp + c * vkq;
+        }
+      }
+    }
+    return [0, 1, 2]
+      .map((i) => ({ value: m[i][i], vector: [v[0][i], v[1][i], v[2][i]] }))
+      .sort((x, y) => y.value - x.value);
+  }
+
+  const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+  // Rotation matrix (rows = screen x, y, z in model coordinates) → quaternion.
+  function quatFromRows(r) {
+    const m00 = r[0][0], m01 = r[0][1], m02 = r[0][2];
+    const m10 = r[1][0], m11 = r[1][1], m12 = r[1][2];
+    const m20 = r[2][0], m21 = r[2][1], m22 = r[2][2];
+    const tr = m00 + m11 + m22;
+    let q;
+    if (tr > 0) {
+      const S = Math.sqrt(tr + 1) * 2;
+      q = { w: 0.25 * S, x: (m21 - m12) / S, y: (m02 - m20) / S, z: (m10 - m01) / S };
+    } else if (m00 > m11 && m00 > m22) {
+      const S = Math.sqrt(1 + m00 - m11 - m22) * 2;
+      q = { w: (m21 - m12) / S, x: 0.25 * S, y: (m01 + m10) / S, z: (m02 + m20) / S };
+    } else if (m11 > m22) {
+      const S = Math.sqrt(1 + m11 - m00 - m22) * 2;
+      q = { w: (m02 - m20) / S, x: (m01 + m10) / S, y: 0.25 * S, z: (m12 + m21) / S };
+    } else {
+      const S = Math.sqrt(1 + m22 - m00 - m11) * 2;
+      q = { w: (m10 - m01) / S, x: (m02 + m20) / S, y: (m12 + m21) / S, z: 0.25 * S };
+    }
+    const n = Math.hypot(q.x, q.y, q.z, q.w);
+    return { x: q.x / n, y: q.y / n, z: q.z / n, w: q.w / n };
+  }
+
+  function bestViewQuat(index) {
+    const pts = atoms.filter((a) => Number.isFinite(a.x));
+    if (pts.length < 2) return null;
+    const c = [0, 0, 0];
+    for (const a of pts) { c[0] += a.x; c[1] += a.y; c[2] += a.z; }
+    c[0] /= pts.length; c[1] /= pts.length; c[2] /= pts.length;
+    const rel = pts.map((a) => ({ p: [a.x - c[0], a.y - c[1], a.z - c[2]], w: a.atomicNumber || 1 }));
+
+    const cov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const { p } of rel) {
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) cov[i][j] += p[i] * p[j];
+    }
+    const axes = eigenSym3(cov).map((e) => e.vector);
+
+    // Fixed sign rule: the side with more Z-weighted cubed projection
+    // (heavier and/or further out) is positive.
+    const orient = (v) => {
+      let skew = 0;
+      for (const { p, w } of rel) skew += w * Math.pow(dot3(p, v), 3);
+      if (Math.abs(skew) < 1e-9) {
+        // symmetric along v: fall back to the first non-zero component
+        const k = [0, 1, 2].find((i) => Math.abs(v[i]) > 1e-6) ?? 0;
+        return v[k] < 0 ? v.map((x) => -x) : v;
+      }
+      return skew < 0 ? v.map((x) => -x) : v;
+    };
+
+    const pairs = [[0, 1], [0, 2], [1, 2]];
+    const [ix, iy] = pairs[index % 3];
+    const sx = orient(axes[ix]);
+    const sy = orient(axes[iy]);
+    const sz = cross3(sx, sy); // right-handed: z toward the viewer
+    return quatFromRows([sx, sy, sz]);
+  }
+
+  function setViewQuat(q) {
+    const view = viewer.getView();
+    view[4] = q.x; view[5] = q.y; view[6] = q.z; view[7] = q.w;
+    suppressViewNotify = true;
+    try {
+      viewer.setView(view);
+      viewer.render();
+    } finally {
+      suppressViewNotify = false;
+    }
+    drawGizmo();
+  }
+
+  function slerp(a, b, t) {
+    let d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    let bb = b;
+    if (d < 0) { d = -d; bb = { x: -b.x, y: -b.y, z: -b.z, w: -b.w }; }
+    if (d > 0.9995) {
+      const r = { x: a.x + t * (bb.x - a.x), y: a.y + t * (bb.y - a.y), z: a.z + t * (bb.z - a.z), w: a.w + t * (bb.w - a.w) };
+      const n = Math.hypot(r.x, r.y, r.z, r.w);
+      return { x: r.x / n, y: r.y / n, z: r.z / n, w: r.w / n };
+    }
+    const th = Math.acos(d), s = Math.sin(th);
+    const wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+    return { x: wa * a.x + wb * bb.x, y: wa * a.y + wb * bb.y, z: wa * a.z + wb * bb.z, w: wa * a.w + wb * bb.w };
+  }
+
+  function quatClose(a, b) {
+    return Math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w) > 0.99999;
+  }
+
+  // Is the camera still at the orientation the last best view set?
+  // (Zooming/panning don't count as leaving it.)
+  function isAtBestView() {
+    return !!(viewer && lastBestView && quatClose(getViewQuaternion(), lastBestView.q));
+  }
+
+  // First click → "top"; clicking again while still in a best view →
+  // next of the three. Animates the rotation (~0.35 s) and re-centres.
+  // Returns { index, name } of the view set, or null.
+  function bestView() {
+    if (!viewer) return null;
+    const index = isAtBestView() ? (lastBestView.index + 1) % 3 : 0;
+    const target = bestViewQuat(index);
+    if (!target) return null;
+
+    if (viewAnim) cancelAnimationFrame(viewAnim);
+    const from = getViewQuaternion();
+    lastBestView = { index, q: target };
+
+    viewer.zoomTo();
+    viewer.zoom(0.8);
+
+    const duration = 350;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; // ease in-out
+      setViewQuat(slerp(from, target, e));
+      if (t < 1) {
+        viewAnim = requestAnimationFrame(step);
+      } else {
+        viewAnim = null;
+        setViewQuat(target);
+        lastAngles = anglesFromQuat(target, lastAngles);
+      }
+    };
+    viewAnim = requestAnimationFrame(step);
+    return { index, name: BEST_VIEW_NAMES[index] };
   }
 
   function getAtoms() {
@@ -940,7 +1552,9 @@ window.MOVIEWER_VIEWER = (() => {
   }
 
   return {
-    init, load, renderMolecule, renderIso, hasCachedIso, dropIsoCache, resize, resetView, setAtomClickCallback,
+    init, load, renderMolecule, renderIso, hasCachedIso, dropIsoCache, resize, exportSize,
+    getViewAngles, setViewAngles, onViewAnglesChange, bestView, isAtBestView,
+    renderRaw, composeGrid, resetView, setAtomClickCallback,
     setBondTolerance, updateBackgroundColor, getAtoms, exportPNG, setAxesEnabled
   };
 })();
