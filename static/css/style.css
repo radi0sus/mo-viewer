@@ -1194,3 +1194,61 @@ body.is-busy .cube-add { cursor: progress; opacity: 0.7; }
 .toolbar-hint { cursor: help; }
 /* one line; cut with … in narrow panes (full text in the tooltip) */
 .slice-info { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- Cube math dialog ---- */
+details[data-key="iso"] .control-row .switch + .filter-label { min-width: 0; }
+.math-box { width: min(440px, 100%); }
+.math-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+.math-body > .seg { align-self: flex-start; }
+.math-grid {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 84px;
+  align-items: center;
+  gap: 8px 8px;
+}
+.math-grid .filter-label { font-weight: 600; }
+.math-name-row { grid-template-columns: 44px minmax(0, 1fr); }
+.math-select {
+  min-width: 0;
+  padding: 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.math-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.math-coef { text-align: right; font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+.math-coef:disabled { opacity: 0.35; }
+.math-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.math-presets[hidden], .math-b-part[hidden] { display: none; }
+.math-ints {
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  align-self: flex-start;
+}
+.math-ints th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--muted);
+  padding: 2px 18px 2px 0;
+}
+.math-ints td {
+  text-align: right;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  padding: 2px 0;
+  min-width: 7em;
+}
+.math-msg { margin: 0; font-size: 0.8rem; color: var(--muted); min-height: 1.2em; }
+.math-msg.warn { color: var(--danger); }
+.modal-foot #math-save { margin-left: auto; }
+.cube-tab.computed .cube-tab-name { font-style: italic; }
+/* own isovalue (squared-unit cube from the Math dialog) */
+.iso-own .num-field { color: var(--accent-2); font-weight: 600; }

@@ -88,6 +88,56 @@
   </div>
 </div>
 
+<div id="math-dialog" class="modal" hidden>
+  <div class="modal-box math-box" role="dialog" aria-modal="true" aria-labelledby="math-title">
+    <div class="modal-head">
+      <h2 id="math-title">Cube math</h2>
+      <button type="button" id="math-close" class="modal-x" aria-label="Close">×</button>
+    </div>
+    <div class="math-body">
+      <div id="math-op" class="seg" role="radiogroup" aria-label="Operation">
+        <button type="button" class="seg-opt" data-op="lin" role="radio" title="Sum, difference or any linear combination. B = (none) gives a·A, e.g. to save a cube or flip its sign">a·A + b·B</button>
+        <button type="button" class="seg-opt" data-op="mul" role="radio" title="Product (overlap density): where two orbitals overlap. Units squared → own isovalue">A · B</button>
+        <button type="button" class="seg-opt" data-op="sq" role="radio" title="Square (orbital density), always positive. Units squared → own isovalue">A²</button>
+      </div>
+
+      <div class="math-grid">
+        <label class="filter-label" for="math-a">A</label>
+        <select id="math-a" class="math-select"></select>
+        <input type="number" id="math-ca" class="text-field math-coef" step="any" value="1" title="Factor a" aria-label="Factor a" />
+        <label class="filter-label math-b-part" for="math-b">B</label>
+        <select id="math-b" class="math-select math-b-part"></select>
+        <input type="number" id="math-cb" class="text-field math-coef" step="any" value="-1" title="Factor b" aria-label="Factor b" />
+      </div>
+
+      <div id="math-presets" class="math-presets">
+        <button type="button" class="btn-small" data-a="1" data-b="1">A + B</button>
+        <button type="button" class="btn-small" data-a="1" data-b="-1">A − B</button>
+        <button type="button" class="btn-small" data-a="0.70710678" data-b="0.70710678" title="Normalized sum of two orthogonal orbitals">(A + B)/√2</button>
+        <button type="button" class="btn-small" data-a="0.70710678" data-b="-0.70710678" title="Normalized difference of two orthogonal orbitals">(A − B)/√2</button>
+      </div>
+
+      <div class="math-grid math-name-row">
+        <label class="filter-label" for="math-name">Name</label>
+        <input type="text" id="math-name" class="text-field" autocomplete="off" spellcheck="false" />
+      </div>
+
+      <table class="math-ints" title="Integrals over the cube box (atomic units). ∫ψ² ≈ 1 for a complete orbital; below ~0.99 the box cuts part of it off. ∫A·B ≈ 0 for two orbitals of the same calculation">
+        <tbody>
+          <tr><th id="math-int-a-label">∫A² dV</th><td id="math-int-a"></td></tr>
+          <tr class="math-b-part"><th id="math-int-b-label">∫B² dV</th><td id="math-int-b"></td></tr>
+          <tr class="math-b-part"><th>∫A·B dV</th><td id="math-int-ab"></td></tr>
+        </tbody>
+      </table>
+      <p id="math-msg" class="math-msg"></p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="math-save" class="btn-small" title="Download the result as a Gaussian cube file">Save .cube</button>
+      <button type="button" id="math-add" class="btn-small btn-primary">Add as tab</button>
+    </div>
+  </div>
+</div>
+
 <div id="drop-overlay" class="drop-overlay" hidden>
   <div class="drop-overlay-box">
     <div class="drop-overlay-icon">⬇</div>
@@ -110,6 +160,7 @@
       <button id="copy-png" class="btn-small" title="Copy the same image as Export PNG to the clipboard">Copy PNG</button>
       <button id="save-all-png" class="btn-small" title="Export a PNG of every loaded cube, with the current view and settings, as one ZIP file" hidden>Save all PNGs</button>
       <button id="combine-open" class="btn-small" title="Combine 2–4 cubes into one image" hidden>Combine…</button>
+      <button id="math-open" class="btn-small" title="Add, subtract, multiply or square cubes · overlap integrals · save as .cube" hidden>Math…</button>
       <div class="res-picker" role="radiogroup" aria-label="PNG resolution" title="Resolution of exported and copied PNGs">
         <span class="res-picker-label">PNG</span>
         <button type="button" class="res-opt" role="radio" data-scale="1">1×</button>
@@ -164,9 +215,11 @@
           <label class="switch"><input type="checkbox" id="iso-show-neg" checked /><span class="switch-slider"></span></label>
         </div>
 
-        <div class="control-row" title="Smoother surface from a finer, interpolated grid (built once per cube)">
-          <label class="filter-label" for="iso-hi-res">High-res</label>
-          <label class="switch"><input type="checkbox" id="iso-hi-res" /><span class="switch-slider"></span></label>
+        <div class="control-row">
+          <label class="switch" title="Smoother surface from a finer, interpolated grid (built once per cube)"><input type="checkbox" id="iso-hi-res" /><span class="switch-slider"></span></label>
+          <span class="filter-label" title="Smoother surface from a finer, interpolated grid (built once per cube)">High-res</span>
+          <label class="switch" style="margin-left:auto;" title="Swap + and − of this cube (the sign of an orbital is arbitrary)"><input type="checkbox" id="iso-flip" /><span class="switch-slider"></span></label>
+          <span class="filter-label" title="Swap + and − of this cube (the sign of an orbital is arbitrary)">Flip sign</span>
         </div>
       </div>
     </details>
@@ -330,6 +383,7 @@
 <script src="static/js/cube-import.js"></script>
 <script src="static/js/cube-supersample.js"></script>
 <script src="static/js/iso-mesh.js"></script>
+<script src="static/js/cube-math.js"></script>
 <script src="static/js/slice.js"></script>
 <script src="static/js/slice-view.js"></script>
 <script src="static/js/viewer.js"></script>

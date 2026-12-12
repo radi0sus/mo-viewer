@@ -8,6 +8,7 @@
   const Supersample = window.MOVIEWER_SUPERSAMPLE;
   const Slice = window.MOVIEWER_SLICE;
   const SliceView = window.MOVIEWER_SLICEVIEW;
+  const CubeMath = window.MOVIEWER_CUBEMATH;
   const Vec = Slice.vec;
 
   // Fixed parameters for the "High-resolution isosurface" toggle (see
@@ -91,6 +92,10 @@
     keepHeteroH: DEFAULT_SETTINGS.keepHeteroH,
     showAxes: DEFAULT_SETTINGS.showAxes,
     iso: { ...DEFAULT_SETTINGS.iso },
+    // The sidebar isovalue for ordinary cubes. state.iso.isovalue is what
+    // is shown and used right now: for cubes in squared units (A², A·B
+    // from the Math dialog) it is that cube's own value (cube.isoOwn).
+    isoGlobal: DEFAULT_SETTINGS.iso.isovalue,
     // "3d" | "2d" | "both" — what the viewer area shows (remembered in
     // this browser). Export / Copy / Save all export what is shown.
     viewMode: "3d",
@@ -192,7 +197,26 @@
     sliceShowPlane: document.getElementById("slice-show-plane"),
     sliceScaleBar: document.getElementById("slice-scale-bar"),
     sliceAlign: document.getElementById("slice-align"),
-    combineContent: document.getElementById("combine-content")
+    combineContent: document.getElementById("combine-content"),
+    isoFlip: document.getElementById("iso-flip"),
+    mathOpenBtn: document.getElementById("math-open"),
+    mathDialog: document.getElementById("math-dialog"),
+    mathClose: document.getElementById("math-close"),
+    mathOp: document.getElementById("math-op"),
+    mathA: document.getElementById("math-a"),
+    mathB: document.getElementById("math-b"),
+    mathCa: document.getElementById("math-ca"),
+    mathCb: document.getElementById("math-cb"),
+    mathPresets: document.getElementById("math-presets"),
+    mathName: document.getElementById("math-name"),
+    mathIntA: document.getElementById("math-int-a"),
+    mathIntB: document.getElementById("math-int-b"),
+    mathIntAB: document.getElementById("math-int-ab"),
+    mathIntALabel: document.getElementById("math-int-a-label"),
+    mathIntBLabel: document.getElementById("math-int-b-label"),
+    mathMsg: document.getElementById("math-msg"),
+    mathSave: document.getElementById("math-save"),
+    mathAdd: document.getElementById("math-add")
   };
 
   let viewerInitialized = false;
@@ -264,7 +288,7 @@
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       const t = e.target;
       if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (state.cubes.length < 2 || !el.combineDialog.hidden) return;
+      if (state.cubes.length < 2 || !el.combineDialog.hidden || !el.mathDialog.hidden) return;
       e.preventDefault();
       stepCube(e.key === "ArrowRight" ? 1 : -1);
     });
@@ -306,7 +330,7 @@
         return next;
       },
       onCommit: (v) => {
-        state.iso.isovalue = v;
+        setIsoValue(v);
         el.isoValue.value = UI.isoValueToSlider(v);
         renderIso3D();
       }
@@ -350,7 +374,7 @@
     });
 
     el.isoValue.addEventListener("input", () => {
-      state.iso.isovalue = UI.isoSliderToValue(parseInt(el.isoValue.value, 10));
+      setIsoValue(UI.isoSliderToValue(parseInt(el.isoValue.value, 10)));
       fields.isoValue.set(state.iso.isovalue);
     });
     el.isoValue.addEventListener("change", () => renderIso3D());
@@ -442,6 +466,8 @@
     el.copyPngBtn.addEventListener("click", () => copyPNG());
     el.saveAllPngBtn.addEventListener("click", () => saveAllPNGs());
     bindCombineDialog();
+    bindMathDialog();
+    el.isoFlip.addEventListener("change", () => flipActiveCube(el.isoFlip.checked));
 
     // PNG resolution (1x–4x of the on-screen viewer size), used by
     // Export PNG, Copy PNG and Save all PNGs. Remembered in this browser.
@@ -527,15 +553,7 @@
         if (!data.atoms || data.atoms.length === 0) {
           throw new Error("No atoms found in the cube header.");
         }
-        const cube = {
-          id: nextCubeId++,
-          name: file.name,
-          baseName: file.name.replace(/\.[^/.]+$/, "") || "mo-viewer",
-          atoms: data.atoms,
-          raw: data.raw,
-          labelledAtoms: new Set(),
-          hiResVolumeCache: null
-        };
+        const cube = newCube(file.name, data);
         state.cubes.push(cube);
         if (firstId === null) firstId = cube.id;
       } catch (err) {
@@ -554,6 +572,31 @@
         errors.join("\n")
       );
     }
+  }
+
+  // One loaded (or computed) cube. flipped: sign swapped ("Flip sign");
+  // kind: null (orbital or density, guessed from the values), "density"
+  // or "signed" (set for Math results); isoOwn: own isovalue for cubes
+  // in squared units; stats: integrals (computed lazily, see ensureStats).
+  function newCube(name, data, extra = {}) {
+    const baseName = name.replace(/\.[^/.]+$/, "") || "mo-viewer";
+    return {
+      id: nextCubeId++,
+      name,
+      baseName,
+      origBaseName: baseName,
+      atoms: data.atoms,
+      raw: data.raw,
+      labelledAtoms: new Set(),
+      hiResVolumeCache: null,
+      sliceField: null,
+      flipped: false,
+      computed: false,
+      kind: null,
+      isoOwn: null,
+      stats: null,
+      ...extra
+    };
   }
 
   function getActiveCube() {
@@ -593,10 +636,13 @@
     state.rawCubeText = cube.raw;
     state.fileBaseName = cube.baseName;
     state.labelledAtoms = cube.labelledAtoms;
+    applyCubeIso(cube);
+    el.isoFlip.checked = cube.flipped;
 
     el.emptyState.style.display = "none";
     el.appMain.style.display = "grid";
-    el.fileMeta.textContent = `${cube.name} · ${cube.atoms.length} atoms`;
+    updateFileMeta(cube);
+    scheduleStats(cube);
 
     if (!viewerInitialized) {
       Viewer.init("viewer-3d");
@@ -646,6 +692,8 @@
       state.fileBaseName = "mo-viewer";
       if (viewerInitialized) Viewer.load([], null);
       el.fileMeta.textContent = "";
+      el.fileMeta.title = "";
+      applyCubeIso(null);
       el.appMain.style.display = "none";
       el.emptyState.style.display = "";
       return;
@@ -660,11 +708,13 @@
     el.cubeBar.hidden = state.cubes.length === 0;
     el.saveAllPngBtn.hidden = state.cubes.length < 2;
     el.combineOpenBtn.hidden = state.cubes.length < 2;
+    el.mathOpenBtn.hidden = state.cubes.length < 1;
+    if (!el.mathDialog.hidden) { renderMathSelects(); updateMathControls(); }
     el.cubeTabs.innerHTML = "";
 
     for (const cube of state.cubes) {
       const tab = document.createElement("div");
-      tab.className = "cube-tab";
+      tab.className = "cube-tab" + (cube.computed ? " computed" : "");
       tab.setAttribute("role", "tab");
       tab.tabIndex = 0;
       tab.dataset.id = String(cube.id);
@@ -1048,6 +1098,467 @@
       exportBtns.forEach((b) => { b.disabled = false; });
       btn.textContent = originalLabel;
     }
+  }
+
+  // ================= Isovalue per cube, integrals, Flip sign =================
+
+  // Sidebar isovalue: cubes in squared units (A², A·B) keep their own
+  // value, every other cube uses the common one (state.isoGlobal).
+  function setIsoValue(v) {
+    state.iso.isovalue = v;
+    const cube = getActiveCube();
+    if (cube && cube.isoOwn != null) cube.isoOwn = v;
+    else state.isoGlobal = v;
+  }
+
+  const ISO_ROW_TITLE = "Log scale. Type a value and press Enter; ↑ / ↓ step, Shift = 10 steps";
+  function applyCubeIso(cube) {
+    const own = !!cube && cube.isoOwn != null;
+    const v = own ? cube.isoOwn : state.isoGlobal;
+    const row = el.isoValue.closest(".control-row");
+    row.classList.toggle("iso-own", own);
+    row.title = own ? "Own isovalue of this cube (squared units, e.g. A² or A·B). " + ISO_ROW_TITLE : ISO_ROW_TITLE;
+    if (state.iso.isovalue === v) return;
+    state.iso.isovalue = v;
+    if (fields.isoValue) {
+      el.isoValue.value = UI.isoValueToSlider(v);
+      fields.isoValue.set(v);
+    }
+  }
+
+  // "orbital" | "density" | "signed" (density difference, product)
+  function cubeKind(cube) {
+    if (cube.kind) return cube.kind;
+    if (cube.stats) return cube.stats.density ? "density" : "orbital";
+    return null;
+  }
+
+  function ensureStats(cube, grid = null) {
+    if (!cube.stats) cube.stats = CubeMath.stats(grid || CubeMath.readGrid(cube.raw));
+    return cube.stats;
+  }
+
+  // Integral shown next to the file name, by what the cube holds.
+  function integralText(cube) {
+    const s = cube.stats;
+    if (!s) return null;
+    const k = cubeKind(cube);
+    if (k === "density") return { text: `∫ρ = ${s.int.toFixed(2)}`, title: "∫ρ dV over the cube box = number of electrons (atomic units)" };
+    if (k === "signed") return { text: `∫ = ${fmtInt(s.int)}`, title: "∫ dV over the cube box (atomic units)" };
+    return { text: `∫ψ² = ${s.int2.toFixed(3)}`, title: "∫ψ² dV over the cube box. ≈ 1 for a complete orbital; below ~0.99 the box cuts part of it off" };
+  }
+
+  function fmtInt(x) {
+    const r = Math.abs(x) < 5e-5 ? 0 : x; // no "-0.0000"
+    return r.toFixed(4);
+  }
+
+  function updateFileMeta(cube) {
+    let text = `${cube.name} · ${cube.atoms.length} atoms`;
+    const it = integralText(cube);
+    if (it) text += ` · ${it.text}`;
+    el.fileMeta.textContent = text;
+    el.fileMeta.title = it ? it.title : "";
+  }
+
+  // Integrals need every voxel value parsed (~0.1–0.3 s for a typical
+  // grid), so they are computed shortly after a cube has been shown and
+  // only if it is still the active one (arrow keys through many tabs
+  // don't pay for every cube on the way).
+  function scheduleStats(cube) {
+    if (cube.stats || cube.statsTimer) return;
+    cube.statsTimer = setTimeout(() => {
+      cube.statsTimer = null;
+      if (cube.stats || cube.id !== state.activeId || state.busy || !state.cubes.includes(cube)) return;
+      try {
+        ensureStats(cube);
+        updateFileMeta(cube);
+      } catch (err) { /* no integrals for this one */ }
+    }, 500);
+  }
+
+  // Flip sign: negates every value of the active cube (the sign of an
+  // orbital is arbitrary — matching colours across calculations / programs).
+  function flipActiveCube(on) {
+    const cube = getActiveCube();
+    if (!cube || state.busy || cube.flipped === on) {
+      el.isoFlip.checked = cube ? cube.flipped : false;
+      return;
+    }
+    try {
+      cube.raw = CubeMath.flipSign(cube.raw);
+    } catch (err) {
+      el.isoFlip.checked = cube.flipped;
+      alert("Could not flip the sign of this cube:\n" + err.message);
+      return;
+    }
+    cube.flipped = on;
+    cube.baseName = cube.origBaseName + (on ? "_flip" : "");
+    if (cube.stats) cube.stats = { ...cube.stats, int: -cube.stats.int, min: -cube.stats.max, max: -cube.stats.min };
+    cube.hiResVolumeCache = null;
+    cube.sliceField = null;
+    if (viewerInitialized) Viewer.dropIsoCache(cube.id);
+    renderCubeTabs();
+    activateCube(cube.id); // new text → reloaded, camera kept (same geometry)
+  }
+
+  // ================= Math dialog (a·A + b·B, A·B, A²) =================
+  //
+  // Works on the voxel values: B is interpolated onto A's grid if the two
+  // grids differ (B-spline, 0 outside B's box). The result gets A's grid,
+  // header and atoms and becomes a normal tab (3D, slice, export, Combine)
+  // or is downloaded as a .cube file.
+  const math = {
+    op: "lin",
+    a: null,          // cube ids
+    b: null,          // null = (none), only for a·A + b·B
+    nameEdited: false,
+    grids: new Map(), // id → { raw, g }  (cleared on close)
+    onGrid: new Map(), // "a:b" → B's values on A's grid
+    infoTimer: null
+  };
+
+  function bindMathDialog() {
+    el.mathOpenBtn.addEventListener("click", openMath);
+    el.mathClose.addEventListener("click", closeMath);
+    el.mathDialog.addEventListener("mousedown", (e) => {
+      if (e.target === el.mathDialog) closeMath();
+    });
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !el.mathDialog.hidden) { e.preventDefault(); closeMath(); }
+    });
+    el.mathOp.addEventListener("click", (e) => {
+      const b = e.target.closest(".seg-opt");
+      if (!b || math.op === b.dataset.op) return;
+      math.op = b.dataset.op;
+      if (math.op === "mul" && math.b == null) math.b = defaultB();
+      renderMathSelects();
+      updateMathControls();
+      scheduleMathInfo();
+    });
+    el.mathA.addEventListener("change", () => {
+      math.a = Number(el.mathA.value);
+      updateMathControls();
+      scheduleMathInfo();
+    });
+    el.mathB.addEventListener("change", () => {
+      math.b = el.mathB.value === "" ? null : Number(el.mathB.value);
+      updateMathControls();
+      scheduleMathInfo();
+    });
+    for (const inp of [el.mathCa, el.mathCb]) {
+      inp.addEventListener("input", () => updateMathControls());
+    }
+    el.mathPresets.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      el.mathCa.value = b.dataset.a;
+      el.mathCb.value = b.dataset.b;
+      if (math.b == null) math.b = defaultB();
+      renderMathSelects();
+      updateMathControls();
+      scheduleMathInfo();
+    });
+    el.mathName.addEventListener("input", () => { math.nameEdited = el.mathName.value.trim() !== ""; });
+    el.mathName.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); mathAddTab(); }
+    });
+    el.mathAdd.addEventListener("click", mathAddTab);
+    el.mathSave.addEventListener("click", mathSaveCube);
+  }
+
+  function defaultB() {
+    const others = state.cubes.filter((c) => c.id !== math.a);
+    return (others[0] || state.cubes[0] || {}).id ?? null;
+  }
+
+  function openMath() {
+    if (!viewerInitialized || state.busy || state.cubes.length < 1) return;
+    const ids = state.cubes.map((c) => c.id);
+    math.a = state.activeId;
+    if (math.b != null && (!ids.includes(math.b) || math.b === math.a)) math.b = null;
+    if (math.b == null && (math.op !== "lin" || ids.length > 1)) math.b = defaultB();
+    math.nameEdited = false;
+    el.mathName.value = "";
+    el.mathDialog.hidden = false;
+    renderMathSelects();
+    updateMathControls();
+    el.mathClose.focus();
+    scheduleMathInfo();
+  }
+
+  function closeMath() {
+    if (math.busy) return;
+    el.mathDialog.hidden = true;
+    math.grids.clear();
+    math.onGrid.clear();
+    el.mathOpenBtn.focus();
+  }
+
+  function renderMathSelects() {
+    const fill = (sel, value, withNone) => {
+      sel.innerHTML = "";
+      if (withNone) {
+        const o = document.createElement("option");
+        o.value = "";
+        o.textContent = "(none)";
+        sel.appendChild(o);
+      }
+      for (const c of state.cubes) {
+        const o = document.createElement("option");
+        o.value = String(c.id);
+        o.textContent = c.baseName;
+        sel.appendChild(o);
+      }
+      sel.value = value == null ? "" : String(value);
+    };
+    if (!state.cubes.some((c) => c.id === math.a)) math.a = state.cubes.length ? state.cubes[0].id : null;
+    if (math.b != null && !state.cubes.some((c) => c.id === math.b)) math.b = null;
+    if (math.op === "mul" && math.b == null) math.b = defaultB();
+    fill(el.mathA, math.a, false);
+    fill(el.mathB, math.b, math.op === "lin");
+  }
+
+  const cubeById = (id) => state.cubes.find((c) => c.id === id) || null;
+
+  function readCoef(input) {
+    const v = parseFloat(input.value);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  function updateMathControls() {
+    for (const b of el.mathOp.querySelectorAll(".seg-opt")) {
+      const on = b.dataset.op === math.op;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    }
+    const lin = math.op === "lin";
+    const useB = math.op !== "sq";
+    for (const n of el.mathDialog.querySelectorAll(".math-b-part")) n.hidden = !useB;
+    el.mathCb.hidden = !useB;
+    el.mathPresets.hidden = !lin;
+    el.mathCa.disabled = !lin;
+    el.mathCb.disabled = !lin || math.b == null;
+    el.mathCa.style.visibility = lin ? "" : "hidden";
+    el.mathCb.style.visibility = lin ? "" : "hidden";
+
+    const okCoef = !lin || (readCoef(el.mathCa) != null && (math.b == null || readCoef(el.mathCb) != null));
+    el.mathCa.classList.toggle("invalid", lin && readCoef(el.mathCa) == null);
+    el.mathCb.classList.toggle("invalid", lin && math.b != null && readCoef(el.mathCb) == null);
+    const ok = okCoef && math.a != null && (math.op !== "mul" || math.b != null);
+    el.mathAdd.disabled = !ok || !!math.busy;
+    el.mathSave.disabled = !ok || !!math.busy;
+    el.mathName.placeholder = ok ? defaultMathName() : "";
+  }
+
+  function coefText(c) {
+    return String(Number(c.toPrecision(3)));
+  }
+
+  // "MO_12-MO_13", "0.707_MO_12+0.707_MO_13", "MO_12_x_MO_13", "MO_12_sq"
+  function defaultMathName() {
+    const A = cubeById(math.a), B = cubeById(math.b);
+    if (!A) return "";
+    if (math.op === "sq") return `${A.baseName}_sq`;
+    if (math.op === "mul") return B ? `${A.baseName}_x_${B.baseName}` : "";
+    const term = (c, n) => (c === 1 ? n : c === -1 ? `-${n}` : `${coefText(c)}_${n}`);
+    const a = readCoef(el.mathCa), b = readCoef(el.mathCb);
+    if (a == null) return "";
+    let name = a === 0 ? "" : term(a, A.baseName);
+    if (B && b != null && b !== 0) {
+      const t = term(b, B.baseName);
+      name = name ? name + (t.startsWith("-") ? t : `+${t}`) : t;
+    }
+    return name || "zero";
+  }
+
+  function mathFileName() {
+    const typed = el.mathName.value.trim();
+    const name = (typed || defaultMathName() || "result").replace(/\.(cube|cub)$/i, "");
+    return name.replace(/[^\p{L}\p{N} ._+\-()]/gu, "_");
+  }
+
+  function mathGrid(cube) {
+    const hit = math.grids.get(cube.id);
+    if (hit && hit.raw === cube.raw) return hit.g;
+    const g = CubeMath.readGrid(cube.raw);
+    math.grids.set(cube.id, { raw: cube.raw, g });
+    ensureStats(cube, g);
+    return g;
+  }
+
+  function mathValsB(A, B) {
+    const key = `${A.id}:${B.id}`;
+    const hit = math.onGrid.get(key);
+    if (hit && hit.rawA === A.raw && hit.rawB === B.raw) return hit;
+    const gA = mathGrid(A), gB = mathGrid(B);
+    const same = CubeMath.compareGrids(gA, gB) === "same";
+    const vals = same ? gB.values : CubeMath.resample(gB, gA);
+    const entry = { rawA: A.raw, rawB: B.raw, same, vals, overlap: CubeMath.overlap(gA, vals) };
+    math.onGrid.set(key, entry);
+    return entry;
+  }
+
+  // Integrals of A and B (and their overlap) for the info table. Parsing
+  // the grids takes a moment, so the dialog paints first.
+  function scheduleMathInfo() {
+    el.mathIntA.textContent = "…";
+    el.mathIntB.textContent = "…";
+    el.mathIntAB.textContent = "…";
+    if (math.infoTimer) cancelAnimationFrame(math.infoTimer);
+    math.infoTimer = requestAnimationFrame(() => {
+      math.infoTimer = requestAnimationFrame(() => {
+        math.infoTimer = null;
+        refreshMathInfo();
+      });
+    });
+  }
+
+  function intRow(cube, letter, labelEl, valueEl) {
+    const s = ensureStats(cube);
+    const k = cubeKind(cube);
+    if (k === "orbital") {
+      labelEl.textContent = `∫${letter}² dV`;
+      valueEl.textContent = s.int2.toFixed(4);
+    } else {
+      labelEl.textContent = `∫${letter} dV`;
+      valueEl.textContent = fmtInt(s.int);
+    }
+  }
+
+  function refreshMathInfo() {
+    if (el.mathDialog.hidden) return;
+    const A = cubeById(math.a), B = math.op === "sq" ? null : cubeById(math.b);
+    const msgs = [];
+    let warn = false;
+    try {
+      if (A) {
+        mathGrid(A);
+        intRow(A, "A", el.mathIntALabel, el.mathIntA);
+      }
+      if (A && B) {
+        mathGrid(B);
+        intRow(B, "B", el.mathIntBLabel, el.mathIntB);
+        const r = mathValsB(A, B);
+        el.mathIntAB.textContent = fmtInt(r.overlap);
+        if (!sameGeometry(A.atoms, B.atoms)) {
+          warn = true;
+          msgs.push("A and B are different molecules or geometries — the result is not meaningful.");
+        } else if (!r.same) {
+          msgs.push("Different grids: B is interpolated onto A's grid.");
+        }
+      } else {
+        el.mathIntB.textContent = "–";
+        el.mathIntAB.textContent = "–";
+      }
+    } catch (err) {
+      warn = true;
+      msgs.push("Could not read the cube grid: " + err.message);
+    }
+    el.mathMsg.textContent = msgs.join(" ");
+    el.mathMsg.classList.toggle("warn", warn);
+  }
+
+  // The result as cube text plus what the new tab needs to know.
+  function computeMathResult() {
+    const A = cubeById(math.a);
+    if (!A) throw new Error("No cube selected.");
+    const op = math.op;
+    const B = op === "sq" ? null : cubeById(math.b);
+    if (op === "mul" && !B) throw new Error("Choose a cube B.");
+    const a = op === "lin" ? readCoef(el.mathCa) : 1;
+    const b = op === "lin" && B ? readCoef(el.mathCb) : 0;
+    if (a == null || b == null) throw new Error("Enter numbers for the factors a and b.");
+
+    const gA = mathGrid(A);
+    const valsB = B ? mathValsB(A, B).vals : null;
+    const vals = CubeMath.compute(op, gA, valsB, a, b);
+    const formula = op === "sq" ? "A^2" : op === "mul" ? "A*B" : (B ? `${coefText(a)}*A ${b < 0 ? "-" : "+"} ${coefText(Math.abs(b))}*B` : `${coefText(a)}*A`);
+    const name = mathFileName();
+    const raw = CubeMath.writeCube(
+      A.raw, vals, gA.counts,
+      `MO-Viewer: ${formula}`,
+      `A = ${A.name}${B ? `, B = ${B.name}` : ""}`
+    );
+
+    const kA = cubeKind(A), kB = B ? cubeKind(B) : null;
+    const isoOf = (c) => (c.isoOwn != null ? c.isoOwn : state.isoGlobal);
+    const sig2 = (x) => Number(x.toPrecision(2));
+    let kind, isoOwn = null;
+    if (op === "sq") {
+      kind = "density";
+      isoOwn = sig2(isoOf(A) * isoOf(A));
+    } else if (op === "mul") {
+      kind = "signed";
+      isoOwn = sig2(isoOf(A) * isoOf(B));
+    } else {
+      const allOrbital = kA === "orbital" && (!B || b === 0 || kB === "orbital");
+      kind = allOrbital ? "orbital" : (kA === "density" && (!B || b === 0) && a > 0 ? "density" : "signed");
+      isoOwn = A.isoOwn;
+    }
+    return { A, B, raw, name, kind, isoOwn, stats: CubeMath.stats(gA, vals) };
+  }
+
+  // Runs fn after the button label has been painted (the work blocks).
+  function mathBusy(btn, label, fn) {
+    if (math.busy) return;
+    math.busy = true;
+    const old = btn.textContent;
+    btn.textContent = label;
+    el.mathAdd.disabled = el.mathSave.disabled = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      try {
+        fn();
+      } catch (err) {
+        alert("Could not compute the result:\n" + err.message);
+      } finally {
+        math.busy = false;
+        btn.textContent = old;
+        if (!el.mathDialog.hidden) updateMathControls();
+      }
+    }));
+  }
+
+  function mathAddTab() {
+    if (el.mathAdd.disabled) return;
+    mathBusy(el.mathAdd, "Computing…", () => {
+      const r = computeMathResult();
+      const cube = newCube(`${r.name}.cube`, { atoms: r.A.atoms, raw: r.raw }, {
+        computed: true,
+        sources: r.B ? [r.A.id, r.B.id] : [r.A.id],
+        kind: r.kind,
+        isoOwn: r.isoOwn,
+        stats: r.stats
+      });
+      state.cubes.splice(resultTabIndex(cube.sources), 0, cube);
+      math.busy = false;
+      closeMath();
+      renderCubeTabs();
+      activateCube(cube.id);
+    });
+  }
+
+  // Where a new result tab goes: behind the later of its input tabs and
+  // behind the results already hanging there (from these inputs or from
+  // results of them), so results stay in the order they were made.
+  function resultTabIndex(sourceIds) {
+    const family = new Set(sourceIds);
+    let i = Math.max(...sourceIds.map((id) => state.cubes.findIndex((c) => c.id === id)));
+    while (i + 1 < state.cubes.length) {
+      const next = state.cubes[i + 1];
+      if (!next.computed || !(next.sources || []).some((id) => family.has(id))) break;
+      family.add(next.id);
+      i++;
+    }
+    return i + 1;
+  }
+
+  function mathSaveCube() {
+    if (el.mathSave.disabled) return;
+    mathBusy(el.mathSave, "Computing…", () => {
+      const r = computeMathResult();
+      downloadBlob(new Blob([r.raw], { type: "chemical/x-cube" }), `${r.name}.cube`);
+    });
   }
 
   // ================= Combine (2–4 cubes in one image) =================
@@ -1505,7 +2016,7 @@
   function collectSettings() {
     return {
       version: 1,
-      iso: { ...state.iso },
+      iso: { ...state.iso, isovalue: state.isoGlobal },
       bondTolerancePct: state.bondTolerancePct,
       bondRadius: state.bondRadius,
       showLegend: state.showLegend,
@@ -1544,6 +2055,8 @@
       showPos: typeof iso.showPos === "boolean" ? iso.showPos : DEFAULT_SETTINGS.iso.showPos,
       showNeg: typeof iso.showNeg === "boolean" ? iso.showNeg : DEFAULT_SETTINGS.iso.showNeg
     };
+    state.isoGlobal = state.iso.isovalue;
+    applyCubeIso(getActiveCube()); // a squared-unit cube keeps its own value
     state.bondTolerancePct = typeof settings.bondTolerancePct === "number"
       ? settings.bondTolerancePct : DEFAULT_SETTINGS.bondTolerancePct;
     state.bondRadius = typeof settings.bondRadius === "number"

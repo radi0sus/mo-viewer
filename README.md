@@ -181,6 +181,46 @@ any static file server.
   PNG resolution (picker also in the dialog's footer, same setting as the
   toolbar) (whole image capped at 8192 px). File name:
   `MO_9+MO_10_iso0.06.png` for 2–3 cubes, `combined_4x_iso0.06.png` for 4.
+- **Flip sign** (sidebar, *Orbital isosurface*) — swaps + and − of the
+  active cube (the sign of an orbital is arbitrary, so the same MO from
+  two calculations or programs often comes out with opposite colors).
+  Per cube, not stored in the settings file; the tab and exported file
+  names get `_flip`. Switch it off again to get the original values back.
+- **Math…** (toolbar) — computes a new cube from loaded ones:
+  - **a·A + b·B** — sum, difference or any linear combination, e.g.
+    A − B to compare an orbital between two structures or methods,
+    (A ± B)/√2 for hybrid / localized combinations of two orbitals, or
+    density differences and α − β spin densities from density cubes.
+    With B = *(none)* the result is a·A (e.g. to save a cube as a file).
+  - **A · B** — product (overlap density): shows *where* two orbitals
+    overlap, e.g. for donor–acceptor pairs or roughly the transition
+    density of a HOMO → LUMO excitation.
+  - **A²** — orbital density, always positive.
+  The dialog shows ∫A² dV, ∫B² dV and the overlap ∫A·B dV over the cube box
+  (atomic units; for density cubes ∫ρ dV instead). ∫ψ² ≈ 1 means the box
+  holds the whole orbital (below ~0.99 part of it is cut off); ∫A·B ≈ 0
+  for two MOs of the same calculation. *Add as tab* opens the result like
+  any other cube (3D, slice, exports, Combine; italic tab name; placed
+  behind the later of its input tabs and behind the results already made
+  from them, so results stay next to their orbitals in the order they
+  were made),
+  *Save .cube* downloads it as a Gaussian cube file (A's header and atoms,
+  values as `-1.23456E-05`, 6 per line) that other programs can open.
+  Default names: `MO_12-MO_13`, `0.707_MO_12+0.707_MO_13`, `MO_12_x_MO_13`,
+  `MO_12_sq` (editable).
+  - **Grids**: if A and B have different grids (origin, spacing or size),
+    B is interpolated onto A's grid with the same cubic B-spline the slice
+    map uses (0 outside B's box). If A and B are different molecules or
+    geometries, the dialog warns — a difference of those is not meaningful.
+  - **Own isovalue for squared units**: A² and A·B have units of a density,
+    so these tabs keep their own isovalue (shown in green), starting at
+    the square of the current one (0.06 → 0.0036, which gives the same
+    surface for A² as 0.06 for A). All other cubes keep sharing the common
+    isovalue; the settings file stores the common one.
+- **Integral in the info line** — shortly after a cube is shown, the line
+  at the top right adds ∫ψ² (orbitals), ∫ρ = number of electrons (density
+  cubes, recognized by having no negative values) or ∫ (differences,
+  products).
 - **Isovalue in file names** — every exported PNG/ZIP name ends in
   `_iso<value>`, e.g. `mo87a_iso0.06.png`, `mo-viewer-images_iso0.06.zip`.
 - **Number fields** — every slider has an editable value field next to
@@ -234,6 +274,10 @@ static/
                                   squares, drawing of the map + scale bar
     slice-view.js                The 2D pane: zoom/pan, value readout,
                                   off-screen render for exports
+    cube-math.js                 Math on cube grids: integrals, grid
+                                  comparison + B-spline resampling,
+                                  a·A + b·B / A·B / A², cube writer,
+                                  Flip sign (text-level, exact)
     zip-store.js                 Minimal ZIP writer for Save all PNGs
     viewer.js                    3Dmol.js wrapper: molecule + isosurface
                                   rendering, PNG export/crop/dpi-tagging
@@ -268,6 +312,11 @@ static/
   they're interpolated — it's tuned to keep peak values within ~4% of the
   raw cube, but don't rely on the high-res surface for exact quantitative
   peak heights.
+- **Math / integrals** parse every voxel value (~0.1 s per ~500 000
+  points; resampling onto another grid and writing the cube file about the
+  same again). Integrals are plain sums over the grid times the voxel
+  volume — accurate for the usual fine grids, and only over the cube box.
+  Values are written with 6 significant digits, like ORCA / Gaussian do.
 - Everything runs entirely in the browser — no file ever leaves your
   machine.
 
